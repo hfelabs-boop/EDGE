@@ -52,21 +52,33 @@ Records: `streams/<id>.gaze.csv`: fixation, left, right and best gaze point, pup
 
 ## gtec
 
-g.tec EEG (Unicorn, g.USBamp, g.HIamp, g.Nautilus) via LSL, UnicornPy or g.NEEDaccess (pygds).
+g.tec EEG (Unicorn, g.USBamp, g.HIamp, g.Nautilus): UnicornPy, g.NEEDaccess or LSL.
 
-Capabilities: stream
+Capabilities: markers, stream
 
-Records: `streams/<id>.eeg.csv`: EEG channels as configured on the amplifier (via LSL) (channels as the device reports them)
+Records: `streams/<id>.eeg.csv`: the EEG channels the g.tec LSL app sends (via LSL) (channels as the device reports them)
+
+Also: event times are in events.jsonl, on the same clock as the EEG (no trigger cable needed).
 
 | option | type | default | description |
 |---|---|---|---|
-| `mode` | choice: lsl / unicorn / gds | `lsl` |  |
-| `lsl_name` | str |  | LSL stream name (mode=lsl) |
-| `lsl_type` | str | `EEG` | LSL stream type (mode=lsl) |
-| `serial` | str |  | device serial (unicorn/gds); empty = first found |
-| `srate` | float | `250.0` | sampling rate (gds) |
-| `scans_per_read` | int | `8` |  |
+| `mode` | choice: lsl / unicorn / gds | `lsl` | unicorn: a Unicorn over Bluetooth (UnicornPy); gds: g.USBamp/g.HIamp/g.Nautilus (g.NEEDaccess); lsl: a g.tec LSL app |
+| `serial` | str |  | the amplifier's serial (UN-2019.05.08, UB-2014.05.01 …); empty = the first one found |
+| `channel_names` | list |  | names for the EEG channels in order (e.g. the electrode sites); empty = the amplifier's own. 'standard' = the Unicorn cap's sites Fz C3 Cz C4 Pz PO7 Oz PO8 |
+| `lsl_name` | str |  | LSL stream name (mode lsl); Unicorn LSL names it after the headset's serial unless you typed a name |
+| `lsl_type` | str |  | LSL stream type (mode lsl); empty = an EEG stream or a Unicorn LSL 'Data' stream |
+| `test_signal` | bool | `False` | unicorn: record the headset's internal test signal instead of EEG (to check the connection without electrodes) |
+| `srate` | float | `0` | gds: sampling rate in Hz (0 = the lowest the amplifier offers at or above 250 Hz: 256 on g.USBamp / g.HIamp, 250 on g.Nautilus) |
+| `scans_per_read` | int | `0` | scans fetched per read (0 = 5 on the Unicorn = 20 ms; the amplifier's recommended number on g.NEEDaccess) |
+| `trigger_input` | bool | `True` | gds: record the amplifier's digital inputs as a 'trigger' channel |
 | `impedance_at_start` | bool | `False` | gds: measure electrode impedances when connecting (before recording starts); shown on the Run page and in Test the device |
+| `trigger` | choice: none / serial / parallel | `none` | gds: send each marker's code into the amplifier's digital inputs through a serial trigger box or a parallel port (the Unicorn has no trigger input) |
+| `port` | str |  | serial port of the trigger box, or the parallel port address |
+| `baudrate` | int | `115200` |  |
+| `pulse_ms` | float | `10.0` | trigger pulse width (at least 2 samples) |
+| `trigger_bits` | int | `8` | digital input lines the amplifier reads (codes are cut to this many bits) |
+| `code_map` | dict |  | label -> code for markers without a code |
+| `latency` | float | `0.0` | a known delay (s) between a sample and its arrival (Bluetooth / USB), subtracted |
 
 ## labjack
 
@@ -109,6 +121,8 @@ Records: `streams/<id>.stream.csv`: every channel of the LSL stream 'stream', at
 | `timeout` | float | `5.0` | seconds to wait for the stream |
 | `max_buffered` | int | `360` |  |
 | `gaze_channels` | list |  | [x_channel, y_channel] to enable gaze-contingent use (normalized coords) |
+| `predicate` | str |  | an LSL query (XPath 1.0) that overrides name / type / source id, e.g. "type='EEG' or starts-with(name,'UN-')" |
+| `latency` | float | `0.0` | seconds the sender stamps its samples late (e.g. it stamps them when they arrive over Bluetooth): subtracted from the LSL time stamps |
 | `impedance_stream` | str |  | an LSL stream of electrode impedances to show on the Run page: its name, or auto = a stream of type 'Impedance' from the same computer (EEG streams only); empty (default) for none |
 
 ## lsl_markers
@@ -130,20 +144,27 @@ Also: publishes event markers for another recorder (e.g. LabRecorder).
 
 ## mindware
 
-MindWare BioLab: TTL event codes into the acquisition + optional live data over LSL.
+MindWare BioLab: codes via trigger box or UDP, live data via LSL.
 
 Capabilities: markers, stream, ttl
 
-Also: sends event codes (TTL) into BioLab, which records them with the physiology.
+Also: sends event codes (TTL) into the BioNex Digital I/O, which BioLab records with the physiology; writes mindware_events.txt for MindWare's analysis apps.
 
 | option | type | default | description |
 |---|---|---|---|
-| `trigger` | choice: serial / parallel / none / loopback | `serial` |  |
-| `port` | str |  | serial port or parallel address of the TTL output |
+| `trigger` | choice: serial / parallel / udp / none / loopback | `serial` | serial: a USB trigger box into the BioNex Digital I/O; parallel: a parallel port into it; udp: BioLab's network events (not sample-exact); none: no events into BioLab |
+| `port` | str |  | serial port of the trigger box (COM3 …) or the parallel port address (0x378, /dev/parport0) |
 | `baudrate` | int | `115200` |  |
 | `protocol` | choice: byte / cedrus / ascii | `byte` |  |
-| `pulse_ms` | float | `10.0` |  |
-| `code_map` | dict |  |  |
+| `pulse_ms` | float | `10.0` | TTL pulse width; at least 2 BioLab samples |
+| `srate` | float | `500.0` | BioLab's sample rate (Configuration screen), to check pulse widths and space close markers |
+| `code_map` | dict |  | label -> code for markers without a code |
+| `host` | str | `127.0.0.1` | udp / udp_start: the computer running BioLab |
+| `udp_port` | int | `1776` |  |
+| `event_source` | str | `EDGE` | udp: the Event Source BioLab groups the events by |
+| `udp_value` | choice: label / code | `label` | udp: what BioLab shows for each event: the marker's label or its code |
+| `udp_start` | bool | `False` | start and stop the BioLab recording with the session (UDP START/STOP; BioLab's Trigger Mode must be Off); EDGE then knows when the BioLab file starts |
+| `event_file` | bool | `True` | write mindware_events.txt (MindWare event file) into the session folder |
 | `lsl_name` | str |  | LSL stream name of live MindWare data (optional) |
 | `lsl_type` | str |  | LSL stream type of live MindWare data (optional) |
 
@@ -191,6 +212,7 @@ Also: sends event codes (TTL) to the acquisition system, where they are recorded
 | `pulse_ms` | float | `10.0` |  |
 | `reset_code` | int | `0` |  |
 | `code_map` | dict |  |  |
+| `gap_ms` | float | `0.0` | reset the lines this long before a marker that comes while the previous pulse is on |
 
 ## serial_inputs
 
@@ -392,6 +414,7 @@ Also: sends event codes (TTL) to the acquisition system, where they are recorded
 | `pulse_ms` | float | `10.0` | pulse width; 0 = leave lines set |
 | `reset_code` | int | `0` |  |
 | `code_map` | dict |  | label -> code mapping for markers without a code |
+| `gap_ms` | float | `0.0` | a marker that comes while the previous pulse is still on: reset the lines for this long first, so the recorder sees two events (0 = write it at once) |
 
 ## udp_messages
 

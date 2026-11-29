@@ -113,6 +113,12 @@ def read_external(path: str | Path) -> tuple[list[tuple[float, int]], dict[str, 
     names = [_norm(h) for h in header]
     t_col = next((i for i, (n, _) in enumerate(names) if n in TIME_NAMES), None)
     c_col = next((i for i, (n, _) in enumerate(names) if n in CODE_NAMES and i != t_col), None)
+    plain = [n for n, _ in names]
+    mindware = "event_type" in plain and "name" in plain and t_col is not None
+    if mindware:          # a MindWare event file (BioLab's Export Events; KB0080): the code is in Name
+        c_col = plain.index("name")
+        if "date" in plain:       # absolute time: "1:00:00.000 AM", made relative to the first (Start) row
+            rows = [rows[0]] + _absolute_to_relative(rows[1:], t_col)
     if t_col is None or c_col is None:
         raise AlignError(f"{p.name} needs a column with the event times and one with the event codes (for example "
                          f"a first line 'time,code'); its columns are: {', '.join(h.strip() for h in header) or '(none)'}. "
@@ -140,7 +146,40 @@ def read_external(path: str | Path) -> tuple[list[tuple[float, int]], dict[str, 
                          f"numeric codes (and {bad} line(s) could not be read). Export the event times and TTL codes "
                          "as two columns, time and code")
     return events, {"time_column": header[t_col].strip(), "code_column": header[c_col].strip(),
-                    "unit": unit, "delimiter": delim}
+                    "unit": unit, "delimiter": delim, **({"format": "MindWare event file"} if mindware else {})}
+
+
+def _absolute_to_relative(rows: list[list[str]], t_col: int) -> list[list[str]]:
+    """MindWare absolute-time rows ('HH:MM:SS.fff AM/PM') as seconds from the first row (the Start event)."""
+    def secs(v: str) -> float | None:
+        m = re.match(r"\s*(\d{1,2}):(\d{2}):(\d{2}(?:\.\d+)?)\s*([AaPp][Mm])?\s*$", v or "")
+        if not m:
+            return None
+        h, mi, se = int(m.group(1)), int(m.group(2)), float(m.group(3))
+        ap = (m.group(4) or "").upper()
+        if ap == "PM" and h != 12:
+            h += 12
+        if ap == "AM" and h == 12:
+            h = 0
+        return h * 3600 + mi * 60 + se
+    out: list[list[str]] = []
+    t0 = prev = None
+    day = 0.0
+    for r in rows:
+        if len(r) <= t_col:
+            continue
+        s = secs(r[t_col])
+        if s is None:
+            continue
+        if prev is not None and s + day < prev - 43200:      # past midnight
+            day += 86400
+        s += day
+        prev = s
+        t0 = s if t0 is None else t0
+        r = list(r)
+        r[t_col] = f"{s - t0:.4f}"
+        out.append(r)
+    return out
 
 
 def _median_gap(times: list[float]) -> float | None:
@@ -206,4 +245,11 @@ def align(session_dir: str | Path, external_csv: str | Path, tolerance: float = 
               "usage": "master_time = offset + slope * external_time" if scale == 1.0 else
                        "master_time = offset + slope * (external_time / 1000)   (the external times are in ms)"}
     (root / "alignment.json").write_text(json.dumps(result, indent=2))
+    try:     # a MindWare session: its event file now in BioLab's own time
+        meta = json.loads((root / "session.json").read_text(encoding="utf-8"))
+        if any(d.get("type") == "mindware" for d in (meta.get("devices") or {}).values()):
+            from .devices.mindware import write_event_file
+            result["mindware_events"] = write_event_file(root)["path"]
+    except (OSError, ValueError):
+        pass
     return result

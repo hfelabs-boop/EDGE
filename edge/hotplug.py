@@ -169,6 +169,51 @@ def list_gazepoint(host: str = "127.0.0.1", port: int = 4242, timeout: float = 0
     return [item]
 
 
+def list_unicorn() -> list[dict[str, Any]]:
+    """Unicorn headsets paired with this computer, from g.tec's Unicorn API (``GetAvailableDevices(True)``: the
+    paired ones only, a quick look that doesn't open them). Nothing when UnicornPy isn't installed."""
+    try:
+        import UnicornPy  # type: ignore
+        serials = list(UnicornPy.GetAvailableDevices(True))
+    except Exception:
+        return []
+    return [{"kind": "unicorn", "name": f"g.tec Unicorn {s}", "model": "Unicorn Hybrid Black", "serial_number": str(s),
+             "connection": "Bluetooth"} for s in serials]
+
+
+def list_gtec() -> list[dict[str, Any]]:
+    """g.USBamp / g.HIamp / g.Nautilus that g.NEEDaccess sees (pygds ``ConnectedDevices``: lists, doesn't open)."""
+    try:
+        import pygds  # type: ignore
+        if not hasattr(pygds, "ConnectedDevices"):
+            return []
+        found = list(pygds.ConnectedDevices())
+    except Exception:
+        return []
+    from .devices.gtec import GDS_MODELS
+    out = []
+    for f in found:
+        model = GDS_MODELS.get(int(f[1]) if len(f) > 1 else 0, "amplifier")
+        out.append({"kind": "gtec", "name": f"g.tec {model}", "model": model, "serial_number": str(f[0]),
+                    "in_use": bool(f[2]) if len(f) > 2 else False})
+    return out
+
+
+def list_biolab(host: str = "127.0.0.1", port: int = 1776, timeout: float = 0.3) -> list[dict[str, Any]]:
+    """MindWare BioLab listening for UDP events on this computer (it answers PING with PONG once UDP Events are on
+    and a file path is selected; PING changes nothing)."""
+    try:
+        from .devices.mindware import BioLabUDP
+        u = BioLabUDP(host, port)
+        try:
+            ok = u.ping(timeout)
+        finally:
+            u.close()
+    except Exception:
+        return []
+    return [{"kind": "biolab", "name": "MindWare BioLab", "host": host, "udp_port": port}] if ok else []
+
+
 LABJACK_VID = "0cd5"
 LABJACK_MODELS = {"0003": "U3", "0006": "U6", "0009": "UE9"}
 
@@ -222,12 +267,15 @@ def list_cameras() -> list[dict[str, Any]]:
 BACKENDS: dict[str, Callable[[], list[dict[str, Any]]]] = {
     "serial": list_serial, "lsl": list_lsl, "gamepad": list_gamepads, "audio": list_audio_inputs,
     "monitor": list_monitors, "tobii": list_tobii, "gazepoint": list_gazepoint, "labjack": list_labjack,
-    "parallel": list_parallel, "camera": list_cameras,
+    "parallel": list_parallel, "camera": list_cameras, "unicorn": list_unicorn, "gtec": list_gtec,
+    "biolab": list_biolab,
 }
 # Looked for in the background every poll: cheap and safe off the main thread. pyglet (gamepads, monitors) must run on
 # the main thread on macOS, so there they are only listed by an explicit scan.
-WATCHED = ("serial", "lsl", "gamepad", "audio", "monitor", "tobii", "gazepoint", "labjack", "parallel", "camera")
-SLOW = {"tobii": 10.0, "monitor": 6.0, "audio": 6.0, "gamepad": 4.0, "labjack": 6.0, "lsl": 4.0, "camera": 6.0}     # seconds between looks
+WATCHED = ("serial", "lsl", "gamepad", "audio", "monitor", "tobii", "gazepoint", "labjack", "parallel", "camera",
+           "unicorn", "gtec", "biolab")
+SLOW = {"tobii": 10.0, "monitor": 6.0, "audio": 6.0, "gamepad": 4.0, "labjack": 6.0, "lsl": 4.0, "camera": 6.0,
+        "unicorn": 10.0, "gtec": 6.0, "biolab": 6.0}     # seconds between looks
 
 
 def fake_items() -> list[dict[str, Any]] | None:
@@ -261,6 +309,10 @@ def identity(item: dict[str, Any]) -> str:
         return f"tobii:{item.get('serial_number') or item.get('address')}"
     if k == "gazepoint":
         return f"gazepoint:{item.get('host')}:{item.get('tcp_port', 4242)}"
+    if k in ("unicorn", "gtec"):
+        return f"{k}:{item.get('serial_number')}"
+    if k == "biolab":
+        return f"biolab:{item.get('host')}:{item.get('udp_port', 1776)}"
     if k == "monitor":
         return f"monitor:{item.get('index')}:{item.get('width')}x{item.get('height')}"
     if k == "gamepad":
@@ -522,8 +574,33 @@ def presence(devices: list[dict[str, Any]], items: list[dict[str, Any]],
             res = _camera_presence(_opt(d, "device"), by_kind.get("camera"))
         elif t == "gtec" and _opt(d, "mode") == "unicorn":
             serial = _opt(d, "serial")
-            c = [x for x in by_kind.get("serial", []) if serial and serial in _txt(x)]
-            res = _found(c[0], serial) if c else res
+            paired = by_kind.get("unicorn", [])
+            c = [x for x in paired if not serial or x.get("serial_number") == serial] or \
+                [x for x in by_kind.get("serial", []) if serial and serial in _txt(x)]
+            if c:
+                res = _found(c[0], serial or str(c[0].get("serial_number") or ""))
+            elif "unicorn" in by_kind or paired:
+                res = {"state": "missing", "detail": f"the Unicorn {serial} is not paired with this computer"
+                       if serial else "no Unicorn is paired with this computer"}
+        elif t == "gtec" and _opt(d, "mode") == "gds":
+            serial = _opt(d, "serial")
+            amps = by_kind.get("gtec", [])
+            c = [x for x in amps if not serial or x.get("serial_number") == serial]
+            if c:
+                res = _found(c[0], str(c[0].get("serial_number") or ""))
+            elif amps:
+                res = {"state": "missing", "detail": f"no g.tec amplifier {serial} (g.NEEDaccess sees "
+                       f"{', '.join(str(x.get('serial_number')) for x in amps)})"}
+        elif t == "mindware" and _opt(d, "trigger") == "udp":
+            host = _opt(d, "host") or "127.0.0.1"
+            uport = int(_opt(d, "udp_port")) if _opt(d, "udp_port").isdigit() else 1776
+            c = [x for x in by_kind.get("biolab", []) if x.get("host") == host and int(x.get("udp_port", 1776)) == uport]
+            if host not in ("127.0.0.1", "localhost") and not c:
+                res["detail"] = "BioLab on another computer: Test the device to check it answers"
+            else:
+                res = _found(c[0], "BioLab answers") if c else {"state": "missing", "detail":
+                                                                 "BioLab does not answer (UDP Events off, or no file "
+                                                                 "path selected yet)"}
         out[did] = res
     return out
 

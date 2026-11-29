@@ -201,19 +201,247 @@ from the arrival times of the records (lower envelope, with drift).
 (`tests/fakes/gazepoint_server.py`, following Gazepoint's API document, including records split across TCP
 reads and the document's own CAL examples); not yet run on a physical GP3 / GP3 HD.*
 
+### EEG and physiology: g.tec and MindWare, in short
+
+| | g.tec Unicorn — `gtec`, `mode: unicorn` | g.tec g.USBamp / g.HIamp / g.Nautilus — `gtec`, `mode: gds` | MindWare BioLab — `mindware` |
+|---|---|---|---|
+| Hardware | **Unicorn Hybrid Black** (8 EEG channels, Bluetooth) | **g.USBamp, g.HIamp, g.Nautilus** through g.NEEDaccess | **BioNex** (ECG, impedance cardiography, skin conductance / GSC, respiration, EMG modules) and MindWare Mobile, recorded by **BioLab** |
+| You need | the **Unicorn Suite Hybrid Black** (Windows) and its Python API, **UnicornPy** (not on PyPI); the headset paired in Windows Bluetooth settings | **g.NEEDaccess** (licensed with the amplifier) and the **pygds** wrapper that comes with it — *not* `pip install pygds`, which is an unrelated Neo4j library | BioLab on the acquisition computer; for TTL codes a USB trigger box (`pip install pyserial`) or a parallel port wired into the BioNex **Digital I/O**; for network events BioLab 3.3 or later |
+| Rates | 250 Hz (fixed) | g.USBamp / g.HIamp 256, 512, 600, 1200 … Hz; g.Nautilus 250 or 500 Hz | BioLab's sample rate (500 Hz for network devices; set `srate` to it) |
+| Markers | no trigger input: event times come from EDGE's own clock (events.jsonl), aligned with the EEG | codes into the amplifier's digital inputs through a trigger box (`trigger: serial`), recorded in its `trigger` channel | codes 1–255 into the Digital I/O (Summary event mode), sample-exact; or UDP network events (a few ms late) |
+| Impedance | not measured by the Unicorn: the quality grid judges contact from the signal | measured before recording (`impedance_at_start`, **Test this device**) | — |
+| Without the SDK | **mode lsl** with g.tec's *Unicorn LSL* app | **mode lsl** with g.NEEDaccess' LSL app | — |
+
+Every way of connecting has a **"connect it" preset** in the builder's **Add device** dialog (EEG / physiology):
+*g.tec Unicorn*, *g.tec g.USBamp / g.HIamp / g.Nautilus (g.NEEDaccess)*, *g.tec amplifier via LSL*, *MindWare
+BioLab (markers via trigger box)*, *MindWare BioLab (network events, UDP)* and *MindWare via LSL*, with the options
+filled in. When the computer lacks the SDK, the experiment's checks (and `edge check`) say exactly what to install;
+test runs simulate the device meanwhile.
+
 ### g.tec — `gtec`
-`mode: lsl` (default) records the stream from g.tec's LSL apps (Unicorn LSL, g.NEEDaccess LSL).
-`mode: unicorn` uses the Unicorn Suite Python API. `mode: gds` uses g.NEEDaccess `pygds`.
-For sample-exact events, wire a TTL output (`ttl_serial`/`parallel_port`) into the amplifier's
-digital input.
-*Status: the LSL mode shares the tested `lsl_inlet` code; the unicorn/gds modes are untested on hardware.*
+
+**Unicorn Hybrid Black, directly (`mode: unicorn`)**
+
+1. Install the **Unicorn Suite Hybrid Black**. Switch the headset on (its LED blinks) and pair it in Windows
+   Settings > Bluetooth: it shows up as its serial, `UN-…`.
+2. Make **UnicornPy** importable by the Python that runs EDGE. It is not on PyPI: the Suite installs it in your
+   Documents folder (`gtec\Unicorn Suite\Hybrid Black\Unicorn Python\Lib`, with `UnicornPy` and `Unicorn.dll`;
+   the folder name may differ between Suite versions). Copy those files into that Python's `site-packages`, or
+   add the folder to `PYTHONPATH`, and use a Python version the Suite's API was built for (see its readme).
+3. Close Unicorn Recorder and Unicorn LSL (only one program can be connected to the headset).
+4. `edge test-device study.yaml eeg` (or **Test this device**): it should say `connected — … model: Unicorn Hybrid
+   Black, serial: UN-…`, `stream eeg: 250/s (nominal 250), 8 channels`, the battery level and the signal quality
+   of every electrode.
+
+```yaml
+devices:
+  - id: eeg
+    type: gtec
+    options:
+      mode: unicorn
+      channel_names: [standard]     # the cap's sites: Fz C3 Cz C4 Pz PO7 Oz PO8 (or your own 8 names)
+      # serial: UN-2019.05.08       # with more than one headset paired; empty = the first
+      # test_signal: true           # the headset's internal test signal instead of EEG (no electrodes needed)
+```
+
+**What is recorded** — the Unicorn API gives 17 values per scan (g.tec's `unicorn.h`; the same order as Unicorn
+Recorder's CSV). EDGE keeps them as three streams at 250 Hz:
+
+* `streams/eeg.eeg.csv`: `EEG 1` … `EEG 8` (or your `channel_names`), µV. The Unicorn records DC-coupled: expect an
+  offset of a few mV per channel; baseline correction (epochs) and the quality grid remove it;
+* `streams/eeg.motion.csv`: `Accelerometer X/Y/Z` (g) and `Gyroscope X/Y/Z` (°/s) — head movement, for artefacts;
+* `streams/eeg.status.csv`: `Battery Level` (%), `Counter` (1, 2, 3 …: the headset's sample number) and
+  `Validation Indicator`.
+
+Each sample's device time comes from the `Counter`, so samples lost over Bluetooth leave a gap of the right length
+instead of shifting the rest; the session says how many were lost.
+
+**Markers.** The Unicorn has no trigger input (its 8 digital lines are outputs). EDGE logs every marker in
+`events.jsonl` on its master clock, and the EEG is on the same clock, so epochs and ERPs need no trigger channel
+(`edge analyze` / `epochs`). A `trigger` option on a Unicorn is an error in the experiment's checks.
+
+**Unicorn through Unicorn LSL (`mode: lsl`)** — g.tec's *Unicorn LSL* app (part of the Suite; source on g.tec's
+GitHub) streams the headset over LSL. Choose **send all signals in one stream**: one stream named after the
+headset's serial (or what you typed), type `Data`, 17 channels, 250 Hz. The app sends no channel names; EDGE
+recognises the stream (250 Hz, 17 or 8 channels, a Unicorn serial) and names them as the API does, with units, so
+the quality grid and epochs only use the 8 EEG channels. In *send each signal in one stream* mode EDGE records the
+`…_EEG` stream (8 channels) only; that mode also swaps the battery and counter values between its `_CNT` and `_BAT`
+streams (a slip in the app's source), so prefer the single stream.
+
+```yaml
+  - id: eeg
+    type: gtec
+    options: {mode: lsl, channel_names: [standard], latency: 0.015}
+    # lsl_name: UN-2019.05.08 / lsl_type: Data: empty = any EEG stream or a Unicorn 'Data' stream
+```
+
+Unicorn LSL stamps each scan when it arrives over Bluetooth, not when it was measured: `latency` (seconds) takes
+that delay off the time stamps. Measure it once (e.g. a light sensor on a flash, `timing_test` template) — without
+it, ERP latencies come out a Bluetooth delay late (typically 10–30 ms).
+
+**g.USBamp / g.HIamp / g.Nautilus (`mode: gds`)**
+
+1. Install **g.NEEDaccess** (the g.NEEDaccess server runs as a Windows service) and the **pygds** Python wrapper
+   that comes with it (in its Python folder: `python -m pip install <that folder>`). Do **not** `pip install pygds`
+   — the PyPI package of that name is an unrelated Neo4j library; EDGE recognises it and says so.
+2. Connect the amplifier (USB; for g.Nautilus the base station) and close g.Recorder or any other program using it.
+3. For markers: wire a USB trigger box (or a parallel port) into the amplifier's digital trigger inputs.
+4. `edge test-device study.yaml eeg`: `model: g.USBamp …`, `stream eeg: 256/s (nominal 256), 17 channels`, the
+   impedance and signal quality of each electrode and, with a trigger box, `the test marker came back after … ms`.
+
+```yaml
+settings: {markers: {codes: {standard: 1, deviant: 2, response: 10}}}
+devices:
+  - id: eeg
+    type: gtec
+    options:
+      mode: gds
+      srate: 512                # one the amplifier offers; 0 = 256 (g.USBamp/g.HIamp) or 250 (g.Nautilus)
+      impedance_at_start: true  # measure impedances before recording (kΩ, on the Run page)
+      trigger_input: true       # record the digital inputs as a 'trigger' channel
+      trigger: serial           # send each marker's code into them through a trigger box …
+      port: COM4                # … on this port (or trigger: parallel, port: 0x378)
+      pulse_ms: 10
+      # serial: UB-2014.05.01   # with more than one amplifier; channel_names: [Fz, Cz, …] to rename
+```
+
+**What is recorded** — `streams/eeg.eeg.csv`: every channel in µV, named as g.NEEDaccess names them (or your
+`channel_names`), plus `trigger` (the digital input value) when `trigger_input` is on. The sampling rate is checked
+against what the amplifier offers (`the g.Nautilus can't sample at 256 Hz; it offers 250 Hz, 500 Hz`).
+The `trigger` channel is known to work through pygds' `Trigger` setting of the g.USBamp; on g.HIamp and
+g.Nautilus EDGE does not switch the digital inputs on yet and says so (`… not recorded by this driver yet`): their
+markers are in `events.jsonl` on the EEG's clock (as with the Unicorn), which is enough for epochs and ERPs.
+
+**Impedance** — g.NEEDaccess measures impedance only while not acquiring: with `impedance_at_start: true` EDGE
+measures it right after connecting, and **Test this device** always does. The values (pygds reports Ω; EDGE shows
+kΩ) appear per electrode in the experimenter console's channel grid next to the live quality: below 10 kΩ good,
+10–25 kΩ check, above 25 kΩ bad (`quality` thresholds; see *Signal quality and impedance*).
+
+**Timing and marker accuracy.** In `unicorn` and `gds` modes the amplifier's sample clock is aligned to EDGE's master
+clock from the samples' arrival times (lower envelope with drift: a crystal that runs 100–300 ppm fast or slow is
+fitted), so the aligned `time` is when the sample was measured, plus any fixed transport delay you give as
+`latency`. A code sent through the trigger box reaches the amplifier within about a millisecond (USB) and is in
+the first sample after that: at 256 Hz up to 4 ms later. The pulse lasts `pulse_ms` (10 ms; at least 2 samples —
+the checks warn about shorter pulses). Two markers closer together than `pulse_ms` (e.g. two at the same screen
+flip) would merge into one code on the lines; EDGE then cuts the first pulse short and resets the lines for two
+samples before the next code, so the amplifier sees both, each a few ms late, and the session's warnings say how
+many and by how much (events.jsonl keeps their true times). Codes are cut to `trigger_bits` (8) lines.
+
+**Troubleshooting**
+
+| message | what to do |
+|---|---|
+| `UnicornPy (g.tec's Unicorn Python API) is not installed: …` | install the Unicorn Suite and copy its Python API next to EDGE's Python (above), or use `mode: lsl` with Unicorn LSL |
+| `no Unicorn is paired with this computer: switch the headset on …, pair it in Windows Settings > Bluetooth` | pair it; the headset must be switched on |
+| `the Unicorn UN-… is not paired with this computer (paired: …)` | correct `serial`, or pair that headset |
+| `cannot connect to the Unicorn UN-… (…): is it switched on, charged and within a few metres, and is no other program (Unicorn Recorder, Unicorn LSL) connected to it?` | close the other program; charge the headset |
+| `the Bluetooth connection to the Unicorn UN-… was lost 12.3 s into the recording (…); the … EEG samples recorded until then are kept …` | the session goes on without EEG; keep the headset within a few metres of the Bluetooth adapter with nothing in between, check its battery, start a new session |
+| `… samples were lost over Bluetooth (the Unicorn's counter jumped)` | short gaps: move the computer's Bluetooth adapter closer (a USB extension cable helps) |
+| `pygds (g.tec's g.NEEDaccess Python wrapper) is not installed` / `the 'pygds' installed here is not g.tec's (… Neo4j …)` | `pip uninstall pygds`, then install the wrapper from g.NEEDaccess |
+| `g.NEEDaccess finds no g.tec amplifier` / `… did not answer: is the g.NEEDaccess server running` | switch the amplifier on, check the USB cable, start the GDS server service |
+| `the g.tec amplifier … is in use by another program` | close g.Recorder, Simulink or the LSL app |
+| `the g.Nautilus can't sample at 256 Hz; it offers 250 Hz, 500 Hz` | choose one of the listed rates |
+| `the connection to the g.USBamp … was lost …; the … EEG samples recorded until then are kept` | check the USB cable (g.Nautilus: radio link and battery) |
+| `the LSL stream 'UN-…' stopped sending 8.0 s into the recording …` / `… came back after 2.1 s` | the LSL app stopped or lost the headset; the gap is missing from the recording |
+| `… N of M markers came while the previous pulse was still on …` | keep markers at least `pulse_ms` + a few ms apart, or shorten `pulse_ms` |
+
+*Status: verified against protocol-exact simulators of the Unicorn Python API (`tests/fakes/UnicornPy.py`: the
+constants, channel layout, units and 250 Hz of g.tec's `unicorn.h`, Python example and Bluetooth protocol
+document), of the Unicorn LSL app (`tests/fakes/unicorn_lsl.py`, shaped as its published source) and of
+g.NEEDaccess' pygds (`tests/fakes/pygds.py`), with a real serial trigger box stand-in, in
+`tests/test_physio_eeg_e2e.py`; not yet run on a physical Unicorn, g.USBamp, g.HIamp or g.Nautilus. g.tec does not
+publish the pygds reference online (it ships with g.NEEDaccess), so the gds mode follows the names in g.tec's pygds
+demos — check `edge test-device` with your amplifier before the first study.*
 
 ### MindWare — `mindware`
-BioLab records the physiology. EDGE sends event codes through a TTL output wired into the
-MindWare event input (`trigger: serial | parallel`) and can record live channels if they're
-published on LSL (`lsl_name`/`lsl_type`). After the session, export BioLab's event times as
-`time,code` and run `edge align`.
-*Status: the TTL and LSL paths reuse tested code; untested with BioLab hardware.*
+
+BioLab records the physiology; EDGE puts its events into the BioLab file, and writes an event file for MindWare's
+analysis applications.
+
+**Setup: codes through a trigger box (sample-exact; recommended)**
+
+1. Wire a USB trigger box (or the computer's parallel port) into the BioNex's DB-25 **Digital I/O** port (MindWare
+   KB0097 shows the same wiring for a Chronos).
+2. In BioLab: Configuration > Events > **Synchronous Events**, Event Mode **Summary** (the 8 lines are one event
+   channel: codes 1–255, sampled with the data, saved in the MindWare file). Optionally load a *summary event file*
+   there to give the codes names.
+3. Start acquiring in BioLab before the EDGE session starts (or use `udp_start`, below), and stop it after.
+4. `edge test-device study.yaml physio` sends code 1: it should appear in BioLab's event channel.
+
+```yaml
+settings: {markers: {codes: {baseline: 1, stressor: 2, recovery: 3}}}
+devices:
+  - id: physio
+    type: mindware
+    options:
+      trigger: serial        # or parallel (port: 0x378 / /dev/parport0)
+      port: COM3             # the trigger box
+      srate: 500             # BioLab's sample rate: checks pulse widths, spaces close markers
+      pulse_ms: 10           # at least 2 BioLab samples
+```
+
+**Setup: events over the network (UDP; BioLab 3.3+)** — when no cable is possible (e.g. MindWare Mobile over
+Wi-Fi). In BioLab: Configuration > Events > **Network Events**, turn **UDP Events** on, then select a file path on
+the Acquisition screen (BioLab only listens after that, on UDP port 1776; allow it in that computer's firewall).
+EDGE sends each marker as `E:EDGE,<label>,0` (BioLab 3.3 User Guide, Appendix D) and checks that BioLab answers
+`OK`. With `udp_start: true` EDGE also starts and stops the BioLab recording with the session (`START` / `STOP`;
+BioLab's Trigger Mode must be Off), so it knows when the BioLab file starts.
+
+```yaml
+  - id: physio
+    type: mindware
+    options: {trigger: udp, host: 192.168.1.20, udp_start: true}   # host: the BioLab computer
+    # event_source: EDGE (BioLab groups events by it), udp_value: label | code
+```
+
+**Live data (optional, `lsl_name` / `lsl_type`)** — MindWare does not document an LSL output. If your lab runs a
+bridge that publishes BioLab's channels on LSL, EDGE records them into the session on its master clock
+(`streams/physio.<stream>.csv`) and closed-loop tasks can read `$devices.physio.ECG`. Builder preset: *MindWare via
+LSL* (`trigger: none, lsl_type: Physio`; set the bridge's stream name or type).
+
+**Typical channels** (recorded by BioLab, not by EDGE): ECG (mV), impedance cardiography (Z0 in Ω and dZ/dt in Ω/s,
+for PEP and stroke volume), skin conductance (GSC/EDA, µS), respiration, EMG; at the sample rate chosen in BioLab
+(500 Hz is fixed for network devices).
+
+**For MindWare's analysis applications (HRV, EDA, IMP).** After every session EDGE writes `mindware_events.txt` in
+the session folder: every marker as a MindWare event file in the *relative time* format (MindWare KB0080:
+tab-delimited `Event Type`, `Name`, `Time` in seconds from the start of the data file; analysis apps 3.2 and later).
+`Name` is the marker's label, `Event Type` `EDGE code <n>`. Open the BioLab file in the app, then set *Event File
+Path* to it and tick *Use Event File* (KB0027). Its time zero, shown in its first (`Start`) row:
+
+1. `BioLab file start (aligned by EDGE)` — after `edge align session_folder biolab_events.txt` with the events
+   exported from BioLab (*Export Events*): EDGE matches the TTL codes both recorded, fits offset and drift, and
+   rewrites the file in BioLab's own time (milliseconds-exact with TTL codes);
+2. `BioLab START sent by EDGE` — with `udp_start`: a few ms early (the network delay);
+3. `EDGE session start (not aligned to BioLab)` — otherwise; run `edge align` before using it in the analysis apps.
+
+`edge align` reads BioLab's exported event files directly (relative or absolute time, KB0080), as well as plain
+`time,code` tables.
+
+**Timing and marker accuracy.** TTL codes are sampled with the data: an event is in the first BioLab sample after
+the code reaches the lines (USB ~1 ms, then up to one sample, 2 ms at 500 Hz). Markers closer than `pulse_ms` are
+spaced by two samples so BioLab logs both (as for g.tec, above; the session warns). UDP events are only as good as
+the network: MindWare measured 6 ms on average, SD 22 ms, worst 245 ms on a busy gigabit network (KB0059), and says
+they are no substitute for event lines when precise timing matters; use a cable to the BioLab computer, not Wi-Fi.
+
+**Troubleshooting**
+
+| message | what to do |
+|---|---|
+| `the trigger output into the BioNex could not be opened: …` | check `port` (the message lists the serial ports) |
+| `BioLab does not answer on …:1776 (UDP PING): in BioLab: Configuration > Events > Network Events, turn UDP Events on; then select a file path …` | as it says; check `host` and the BioLab computer's firewall |
+| `BioLab refused N UDP command(s); first: BioLab answered 'ERROR …' to 'START'` | START only works with Trigger Mode Off and before acquisition started; events only while acquiring |
+| `N of M UDP commands got no answer from BioLab` | packets lost on the network or BioLab closed: use a wired connection |
+| `a 1 ms pulse is shorter than 2 samples at 1000 Hz: BioLab can miss events` | raise `pulse_ms` (or set `srate` to BioLab's real rate) |
+| `codes 300 don't fit in 8 trigger lines` | use codes 1–255 |
+| `MindWare live stream not found on LSL …` | start the bridge, or remove `lsl_name` / `lsl_type` |
+
+*Status: verified against a protocol-exact simulator of BioLab 3.3 and a BioNex (`tests/fakes/biolab.py`: Summary
+synchronous digital events from a real serial trigger-box stand-in, UDP events per Appendix D of the BioLab 3.3
+User Guide, Export Events in MindWare's event file format) in `tests/test_physio_eeg_e2e.py`; not yet run with a
+physical BioNex or BioLab. The format of BioLab's own exported event files for synchronous digital events (which
+`Event Type` and `Name` it writes) is not shown in MindWare's public documents; `edge align` reads the code from the
+`Name` column — check with one of your exports.*
 
 ### LSL — `lsl_markers`, `lsl_inlet`
 `lsl_markers`: string marker stream (`format: label | code | json`). Set `wait_for_consumers: 10`
@@ -226,6 +454,9 @@ lost. `lsl_inlet`: records any stream, matched by `name`, `stream_type` or `sour
 `ttl_serial` protocols: `byte` (Brain Products TriggerBox, Arduino/Teensy, most USB TTL boxes),
 `cedrus` (StimTracker / c-pod `mh` command), `ascii`. Each code is a pulse of `pulse_ms`, reset
 on a timer, so the frame loop never blocks. `code_map` maps labels to codes per device.
+`gap_ms`: a marker that comes while the previous pulse is still on is queued — the pulse is cut short and the
+lines reset for `gap_ms` first — so the recorder sees two events instead of one merged code (0, the default:
+write it at once). `mindware` and `gtec` set it to two samples of the receiver's rate.
 *Status: logic tested via `ttl_loopback`; untested on physical boxes.*
 
 ### Trigger adapters
@@ -627,6 +858,7 @@ green / amber / red channel grid, and `edge test-device` prints a summary line p
 `sim_eeg` (simulated), `gtec` with `mode: gds` and `impedance_at_start: true` (pygds `GetImpedance`, before
 recording; also in Test this device), and `lsl_inlet` when an LSL stream of type `Impedance` is found on the same
 computer (option `impedance_stream: auto`, or the stream's name; off by default). Otherwise the display says "not available from this device".
+Channels in other units inside an EEG stream (accelerometer g, gyroscope °/s, battery %, counters) are not graded; the Unicorn's battery level is shown with its EEG (`battery_pct`), and a lost connection turns the stream red (`connection lost`).
 Thresholds can be changed per device with the option `quality: {noisy_warn_uv: 80, line_bad_uv: 20, …}` (names in
 `edge.quality.THRESHOLDS`). A driver can override `impedance()` / `impedance_note()`, or `quality()` itself.
 

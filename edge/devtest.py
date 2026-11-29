@@ -93,7 +93,8 @@ def test_device(dtype: str, did: str, options: dict[str, Any] | None = None, sec
             for ev in dev.drain():
                 res["inputs"].append({"input": ev.name, "down": ev.down, "t": round(ev.time - t0, 4)})
             if marker and sent_at is None and now() - t0 > min(1.0, seconds / 3) and "markers" in dev.capabilities \
-                    and "video" not in dev.capabilities:       # (a camera only puts markers in its video)
+                    and "video" not in dev.capabilities \
+                    and getattr(dev, "takes_markers", True):    # (a camera only puts markers in its video)
                 sent_at = now()
                 try:
                     dev.send_marker(Marker("edge_test", sent_at, code=code, source="edge.test"))
@@ -102,6 +103,9 @@ def test_device(dtype: str, did: str, options: dict[str, Any] | None = None, sec
                     res["marker"] = {"sent": False, "error": f"{type(e).__name__}: {e}"}
             time.sleep(0.002)
         dur = now() - t0
+        if getattr(dev, "udp", None) is not None:
+            dev.udp.wait_idle(0.5)       # MindWare BioLab: did it answer the test event?
+        res["info"] = _safe(dev.info) or res["info"]      # now with what the run found out (battery, answers …)
         if "video" in dev.capabilities:       # cameras: a picture, the size and the measured frame rate
             _camera_result(dev, res, snapshot_dir)
         try:
@@ -198,6 +202,11 @@ def _messages(res: dict[str, Any]) -> list[str]:
         out.append(f"inputs seen: {', '.join(names) or '(releases only)'}")
     elif res.get("is_input"):
         out.append("no inputs during the test: press the buttons (or speak) while it runs")
+    udp = (res.get("info") or {}).get("udp") if isinstance(res.get("info"), dict) else None
+    if isinstance(udp, dict) and udp.get("sent"):
+        rtt = f" (round trip {udp['round_trip_ms_median']} ms)" if udp.get("round_trip_ms_median") is not None else ""
+        out.append(f"BioLab answered {udp.get('ok', 0)} of {udp['sent']} UDP command(s) OK{rtt}"
+                   + (f", refused {udp['errors']}: is it acquiring?" if udp.get("errors") else ""))
     m = res.get("marker")
     if m:
         out.append(f"test marker {'sent (code 1, label edge_test): check it arrived in the recording' if m.get('sent') else 'failed: ' + m.get('error', '')}")

@@ -183,6 +183,19 @@ BUILTIN: list[dict[str, Any]] = [
     {"id": "brainproducts", "kind": "lsl", "name": "Brain Products EEG “{name}”", "certainty": PROBABLY,
      "match": {"lsl_name": r"brainamp|liveamp|actichamp|brainvision|brain ?products"},
      "offers": [_lsl("Record the Brain Products EEG")]},
+    {"id": "unicorn_lsl", "kind": "lsl", "name": "g.tec Unicorn {serial} (Unicorn LSL)", "certainty": SURE,
+     "match": {"lsl_name": r"^(?P<serial>UN-\d{4}\.\d{2}\.\d{2})$", "lsl_type": r"^Data$"},
+     "offers": [{"key": "eeg", "label": "Record the Unicorn EEG (from Unicorn LSL)",
+                 "summary": "8 EEG channels, motion, battery and counter at 250 Hz",
+                 "device": {"type": "gtec", "id": "eeg", "options": {"mode": "lsl", "lsl_name": "{name}",
+                                                                      "lsl_type": "Data", "channel_names": ["standard"]}}}]},
+    {"id": "unicorn_lsl_split", "kind": "lsl", "name": "g.tec Unicorn EEG “{name}” (Unicorn LSL, one stream per signal)",
+     "certainty": PROBABLY, "match": {"lsl_name": r"(?P<serial>UN-\d{4}\.\d{2}\.\d{2})?.*_EEG$", "lsl_type": r"^EEG$"},
+     "offers": [{"key": "eeg", "label": "Record the Unicorn EEG (from Unicorn LSL)",
+                 "summary": "8 EEG channels at 250 Hz (choose \u201csend all signals in one stream\u201d in Unicorn "
+                            "LSL to get the battery and counter too)",
+                 "device": {"type": "gtec", "id": "eeg", "options": {"mode": "lsl", "lsl_name": "{name}",
+                                                                      "lsl_type": "EEG", "channel_names": ["standard"]}}}]},
     {"id": "gtec_lsl", "kind": "lsl", "name": "g.tec EEG “{name}”", "certainty": PROBABLY,
      "match": {"lsl_name": r"unicorn|g\.?usbamp|g\.?nautilus|g\.?hiamp|g\.?tec"},
      "offers": [{"key": "eeg", "label": "Record the g.tec EEG", "summary": "{channels} channels at {srate_text}",
@@ -236,6 +249,24 @@ BUILTIN: list[dict[str, Any]] = [
     {"id": "gazepoint", "kind": "gazepoint", "name": "Gazepoint Control (eye tracker)", "certainty": PROBABLY, "match": {},
      "offers": [{"key": "eyetracker", "label": "Eye tracker",
                  "device": {"type": "gazepoint", "id": "eyetracker", "options": {"host": "{host}", "port": "{tcp_port}"}}}]},
+    {"id": "unicorn", "kind": "unicorn", "name": "g.tec Unicorn Hybrid Black {serial_number}", "certainty": SURE,
+     "match": {"serial_number": r"^UN-"},
+     "offers": [{"key": "eeg", "label": "Unicorn EEG (direct over Bluetooth, UnicornPy)",
+                 "summary": "8 EEG channels at 250 Hz, plus motion and battery",
+                 "device": {"type": "gtec", "id": "eeg", "options": {"mode": "unicorn", "serial": "{serial_number}",
+                                                                      "channel_names": ["standard"]}}}]},
+    {"id": "gtec_gds", "kind": "gtec", "name": "g.tec {model} {serial_number} (g.NEEDaccess)", "certainty": SURE,
+     "match": {"name": r"g\.(USBamp|HIamp|Nautilus)"},
+     "offers": [{"key": "eeg", "label": "EEG through g.NEEDaccess",
+                 "summary": "the amplifier's channels and its digital inputs (trigger)",
+                 "device": {"type": "gtec", "id": "eeg", "options": {"mode": "gds", "serial": "{serial_number}",
+                                                                      "impedance_at_start": True}}}]},
+    {"id": "biolab", "kind": "biolab", "name": "MindWare BioLab (UDP events on {host})", "certainty": SURE,
+     "match": {"name": r"BioLab"},
+     "offers": [{"key": "events", "label": "Events into BioLab over the network (UDP)",
+                 "summary": "a few ms late; for sample-exact codes wire a trigger box into the BioNex",
+                 "device": {"type": "mindware", "id": "physio", "options": {"trigger": "udp", "host": "{host}",
+                                                                           "udp_port": "{udp_port}"}}}]},
     {"id": "labjack", "kind": "labjack", "name": "LabJack {model}", "certainty": SURE, "match": {},
      "offers": [{"key": "labjack", "label": "Buttons in, triggers out",
                  "device": {"type": "labjack", "id": "labjack", "options": {"model": "{model}"}},
@@ -318,7 +349,8 @@ def check_entry(e: Any) -> str | None:
     return None
 
 
-KINDS = ("serial", "lsl", "gamepad", "audio", "monitor", "tobii", "gazepoint", "labjack", "parallel")
+KINDS = ("serial", "lsl", "gamepad", "audio", "monitor", "tobii", "gazepoint", "labjack", "parallel", "unicorn", "gtec",
+         "biolab")
 
 
 def entries() -> list[dict[str, Any]]:
@@ -440,6 +472,8 @@ def _offer(o: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any] | None:
         st["value"] = int(st["value"])
     if dev and isinstance(dev["options"].get("port"), str) and dev["options"]["port"].isdigit() and dev["type"] == "gazepoint":
         dev["options"]["port"] = int(dev["options"]["port"])
+    if dev and isinstance(dev["options"].get("udp_port"), str) and dev["options"]["udp_port"].isdigit():
+        dev["options"]["udp_port"] = int(dev["options"]["udp_port"])
     out.setdefault("key", (dev or {}).get("type") or (out.get("item") or {}).get("type") or "add")
     return out
 
