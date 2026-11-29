@@ -9,7 +9,7 @@ Gazepoint GP3 / GP3 HD eye trackers via the Open Gaze API (TCP, no SDK needed).
 
 Capabilities: calibration, gaze, markers, stream
 
-Records: `streams/<id>.gaze.csv`: fixation and gaze point, pupil size and diameter of both eyes, cursor, user data (30 channels, 150 Hz)
+Records: `streams/<id>.gaze.csv`: fixation, left, right and best gaze point, pupil size of both eyes (camera px and mm), eye positions, cursor, user data (markers) (46 channels)
 
 | option | type | default | description |
 |---|---|---|---|
@@ -17,9 +17,13 @@ Records: `streams/<id>.gaze.csv`: fixation and gaze point, pupil size and diamet
 | `port` | int | `4242` |  |
 | `gaze_source` | choice: BPOG / FPOG | `BPOG` | best point of gaze (BPOG) or fixation POG (FPOG) for gaze-contingent use |
 | `marker_format` | choice: label / code | `label` |  |
+| `clear_markers` | bool | `True` | empty USER_DATA again once a record carried the marker |
 | `calibration_points` | int | `9` | 5 or 9 |
 | `calibration_timeout` | float | `60.0` |  |
+| `calibration_point_time` | float |  | seconds per calibration point (Gazepoint's CALIBRATE_TIMEOUT); empty = Gazepoint's setting |
 | `connect_timeout` | float | `5.0` |  |
+| `srate` | float |  | sample rate (Hz); empty = from the model (GP3 60, GP3 HD 150) and the data |
+| `hold_gaze` | float | `0.15` | seconds a gaze position stays valid for gaze items after the eyes are lost |
 
 ## gtec
 
@@ -258,21 +262,23 @@ Records: `streams/<id>.physio.csv`: simulated ECG, skin conductance and respirat
 
 ## tobii
 
-Tobii Pro screen-based eye trackers via the Tobii Pro SDK (tobii_research).
+Tobii Pro screen-based eye trackers (Spectrum, Fusion, Spark, Nano) via the Tobii Pro SDK.
 
 Capabilities: calibration, gaze, markers, stream
 Python packages: tobii_research
 
-Records: `streams/<id>.gaze.csv`: gaze position, validity and pupil size of both eyes (15 channels)
+Records: `streams/<id>.gaze.csv`: gaze position, validity and pupil size of both eyes, eye distance, markers (17 channels); `streams/<id>.time_sync.csv`: the Tobii SDK's clock-synchronization packets (for re-doing the alignment) (3 channels)
 
 | option | type | default | description |
 |---|---|---|---|
 | `address` | str |  | tobii-prp://... address; empty = first tracker found |
 | `serial` | str |  | select tracker by serial number |
-| `frequency` | float |  | set gaze output frequency (Hz) if supported |
+| `frequency` | float |  | gaze output frequency (Hz), one the tracker offers; empty = its current setting |
 | `license_file` | str |  | license file for trackers that need one |
 | `calibration_points` | list | `[[0.5, 0.5], [0.1, 0.1], [0.1, 0.9], [0.9, 0.1], [0.9, 0.9]]` |  |
 | `eye` | choice: average / left / right | `average` |  |
+| `external_signal` | bool | `False` | also record the tracker's TTL sync input (Spectrum, Fusion) |
+| `hold_gaze` | float | `0.15` | seconds a gaze position stays valid for gaze items after the eyes are lost |
 
 ## trigger_adapter
 

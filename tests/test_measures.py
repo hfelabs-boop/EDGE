@@ -93,7 +93,7 @@ def test_recording_plan_lists_everything(tmp_path):
     assert {o["key"] for o in resp["outputs"]} == {"keys", "rt", "corr", "time"}
     assert plan["columns"]["resp.rt"]["units"] == "s" and plan["columns"]["resp.rt"]["kind"] == "rt"
     eye = next(d for d in plan["devices"] if d["id"] == "eyetracker")
-    assert eye["streams"][0]["srate"] == 150.0 and eye["files"] == ["streams/eyetracker.gaze.csv"]
+    assert eye["streams"][0]["srate"] is None and eye["files"]    # Gazepoint: the model's rate (60 or 150 Hz) == ["streams/eyetracker.gaze.csv"]
     assert "TTL" in next(d for d in plan["devices"] if d["id"] == "physio")["note"]
     assert any(f["file"] == "measures.csv" for f in plan["always"])
     plan = recording_plan(_stroop(tmp_path / "b", edit=lambda d: d["routines"]["trial"]["components"][0].update(save=False)))

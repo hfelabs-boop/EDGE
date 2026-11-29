@@ -125,7 +125,8 @@ def test_device(dtype: str, did: str, options: dict[str, Any] | None = None, sec
             info["status"] = "events"
         tcol = next((st.channels.index(c) for c in TRIGGER_CHANNELS if c in st.channels), None)
         if tcol is not None and res.get("marker", {}) and res["marker"].get("sent") and sent_at is not None:
-            back = [t for t, v in got if t >= sent_at - 0.01 and len(v) > tcol and str(v[tcol]) in ("1", "1.0")]
+            back = [t for t, v in got if t >= sent_at - 0.01 and len(v) > tcol
+                    and (str(v[tcol]) in ("1", "1.0") or "edge_test" in str(v[tcol]).split("|"))]   # code, or label (Gazepoint USER, Tobii marker)
             info["marker_back"] = {"seen": bool(back), "delay_ms": round((back[0] - sent_at) * 1e3, 2) if back else None}
         res["streams"][name] = info
     res["errors"] = list(dev.errors)
@@ -163,7 +164,7 @@ def _messages(res: dict[str, Any]) -> list[str]:
 
 def _short(v: Any) -> Any:
     if isinstance(v, float):
-        return round(v, 4)
+        return round(v, 4) if v == v and abs(v) != float("inf") else None   # NaN (eyes lost) isn't valid JSON
     return v if isinstance(v, (int, str, bool)) or v is None else str(v)
 
 

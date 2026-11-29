@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import socket
 import sys
 import threading
@@ -140,17 +141,30 @@ def list_tobii() -> list[dict[str, Any]]:
         found = tr.find_all_eyetrackers()
     except Exception:
         return []
-    return [{"kind": "tobii", "name": f"Tobii {e.model}", "model": e.model, "serial_number": e.serial_number,
+    return [{"kind": "tobii", "name": e.model if str(e.model).lower().startswith("tobii") else f"Tobii {e.model}", "model": e.model, "serial_number": e.serial_number,
              "address": e.address} for e in found]
 
 
 def list_gazepoint(host: str = "127.0.0.1", port: int = 4242, timeout: float = 0.3) -> list[dict[str, Any]]:
-    """Gazepoint Control's server, on this computer only (no network scanning)."""
+    """Gazepoint Control's server, on this computer only (no network scanning). When it answers the Open Gaze API
+    (GET PRODUCT_ID / SERIAL_ID) the item says which tracker it is."""
+    from .devices.gazepoint import probe
     try:
-        with socket.create_connection((host, port), timeout=timeout):
-            return [{"kind": "gazepoint", "name": "Gazepoint Control", "host": host, "tcp_port": port}]
-    except OSError:
+        got = probe(host, port, timeout)
+    except Exception:
+        got = None
+    if got is None:
         return []
+    item: dict[str, Any] = {"kind": "gazepoint", "name": "Gazepoint Control", "host": host, "tcp_port": port}
+    if got.get("product"):
+        product = str(got["product"])
+        model = re.sub(r"^GP3\s*HD", "GP3 HD", product, flags=re.I)
+        item.update(product=product, model=model, name="Gazepoint " + model)
+        if got.get("serial"):
+            item["serial_number"] = str(got["serial"])
+        if got.get("api"):
+            item["api"] = str(got["api"])
+    return [item]
 
 
 LABJACK_VID = "0cd5"
@@ -474,8 +488,12 @@ def presence(devices: list[dict[str, Any]], items: list[dict[str, Any]],
             if host not in ("127.0.0.1", "localhost", "::1"):
                 res["detail"] = "on another computer: EDGE only looks on this one"
             else:
-                c = by_kind.get("gazepoint", [])
-                res = _found(c[0], "") if c else {"state": "missing", "detail": "Gazepoint Control is not running"}
+                port = int(_opt(d, "port")) if _opt(d, "port").isdigit() else 4242
+                c = [x for x in by_kind.get("gazepoint", []) if str(x.get("tcp_port", 4242)) == str(port)]
+                if not c and port != 4242 and not os.environ.get(FAKE_ENV):
+                    c = list_gazepoint(host, port)      # the scan only looks at the usual port
+                res = _found(c[0], "") if c else {"state": "missing", "detail": "Gazepoint Control is not running"
+                                                  + (f" (nothing answers on port {port})" if port != 4242 else "")}
         elif t == "labjack":
             model = _opt(d, "model") or "U3"
             c = [x for x in by_kind.get("labjack", []) if str(x.get("model", "U3")).upper() == model.upper()]

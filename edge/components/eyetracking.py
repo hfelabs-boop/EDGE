@@ -130,7 +130,9 @@ class Calibrate(Component):
     type_name = "calibrate"
     category = "eyetracking"
     description = "Run the eye tracker's calibration (Tobii: drawn by EDGE; Gazepoint: native window)."
-    outputs = {"result": {"desc": "Result of {who}", "type": "text", "kind": "other"}}
+    outputs = {"result": {"desc": "Result of {who} (ok, poor, partial, failed, aborted)", "type": "text", "kind": "other"},
+               "mean_error": {"desc": "Mean calibration error of {who}", "units": "deg", "type": "number",
+                              "kind": "other"}}
     props_schema = {"device": {"type": "device", "default": None, "help": "gaze device id (default: first gaze device)"}}
 
     def on_start(self, t: float) -> None:
@@ -138,7 +140,10 @@ class Calibrate(Component):
         self.session.marker(f"{dev.id}.calibration_start", source=self.id)
         res = dev.calibrate(self.session)
         self.session.calibrations.append({"device": dev.id, "time": t, **res})
+        if hasattr(self.session, "note_calibration"):
+            self.session.note_calibration(dev.id, res)
         self.out["result"] = res.get("result")
+        self.out["mean_error"] = res.get("mean_error_deg")
         self.finished = True
 
 

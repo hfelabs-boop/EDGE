@@ -60,6 +60,8 @@ class StreamWriter:
 
     def write(self, t_dev: float, t_arr: float, values: list[Any]) -> None:
         with self._lock:
+            if self._f.closed:          # a device thread delivering a last sample after the session ended
+                return
             self._w.writerow([repr(t_dev) if isinstance(t_dev, float) else t_dev, f"{t_arr:.6f}"] + list(values))
             self.count += 1
 
