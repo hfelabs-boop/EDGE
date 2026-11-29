@@ -172,6 +172,15 @@ def component_catalogue(full: bool) -> str:
     return "\n".join(out)
 
 
+def _short_desc(text: str, limit: int = 110) -> str:
+    """At most ``limit`` characters, cut at a word: the compact primer only needs to say what a device is
+    (describe_device_type gives the rest), and every new device type would otherwise push it over its size."""
+    if len(text) <= limit:
+        return text
+    cut = text[:limit].rsplit(" ", 1)[0].rstrip(",;:(")
+    return cut + "…"
+
+
 def device_catalogue(full: bool) -> str:
     """Every device type; the compact list (small local models) leaves the options to describe_device_type."""
     from ..devices import device_registry
@@ -179,7 +188,7 @@ def device_catalogue(full: bool) -> str:
     for k, d in sorted(device_registry().items()):
         if not full and getattr(d, "in_compact_primer", True) is False:
             continue
-        desc = d.description if full else _first_sentence(d.description)
+        desc = d.description if full else _short_desc(_first_sentence(d.description))
         opts = ", ".join(d.options_schema) if full else ""
         out.append(f"- {k}: {desc}" + (f" options: {opts}" if opts else ""))
     return "\n".join(out)
