@@ -450,6 +450,13 @@ def check_software(exp: Any = None) -> list[Check]:
             if cls is None:
                 continue
             ok, why = cls.available()
+            sdk = getattr(cls, "software_problem", None)
+            prob = sdk(d.options) if ok and callable(sdk) else None
+            if prob:         # a vendor SDK that pip can't install (g.tec UnicornPy / pygds …): the exact steps
+                out.append(Check(f"software:{d.id}", "error" if d.required else "warning",
+                                 f"Device '{d.id}' ({d.type}) can't be used here: {prob[0]}",
+                                 "" if d.required else "It is optional, so the session would run without it.",
+                                 prob[1]))
             if not ok:
                 pkg = " ".join(PIP_NAMES.get(r, r) for r in cls.requires) or d.type
                 out.append(Check(f"software:{d.id}", "error" if d.required else "warning",

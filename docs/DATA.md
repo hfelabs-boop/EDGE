@@ -48,6 +48,8 @@ data/<participant>_<session>_<experiment>_<date>/
   audio/*.wav          voice recordings (microphone items), one per screen; audio/manifest.csv lists them
   video/               camera recordings: <camera>.mp4, .frames.csv, .markers.csv, manifest.csv, trial_frames.csv
   session.json         settings, devices, clock models, marker codebook, timing, seed, versions
+  mindware_events.txt  (MindWare devices) every marker as a MindWare event file, for the HRV / EDA / IMP apps
+  alignment.json       (after edge align) how an external recording's clock maps onto EDGE's
   experiment.yaml      the exact experiment that ran
   exports/             extra formats from settings.data.exports (e.g. xlsx, bids)
 ```

@@ -88,6 +88,12 @@ class LSLInlet(Device):
         "max_buffered": {"type": "int", "default": 360},
         "gaze_channels": {"type": "list", "default": None,
                           "help": "[x_channel, y_channel] to enable gaze-contingent use (normalized coords)"},
+        "predicate": {"type": "str", "default": "",
+                      "help": "an LSL query (XPath 1.0) that overrides name / type / source id, e.g. "
+                              "\"type='EEG' or starts-with(name,'UN-')\""},
+        "latency": {"type": "float", "default": 0.0,
+                    "help": "seconds the sender stamps its samples late (e.g. it stamps them when they arrive over "
+                            "Bluetooth): subtracted from the LSL time stamps"},
         "impedance_stream": {"type": "str", "default": "",
                              "help": "an LSL stream of electrode impedances to show on the Run page: its name, or "
                                      "auto = a stream of type 'Impedance' from the same computer (EEG streams only); "
@@ -107,7 +113,7 @@ class LSLInlet(Device):
         for key, prop in (("name", "name"), ("stream_type", "type"), ("source_id", "source_id")):
             if self.options.get(key):
                 preds.append(f"{prop}='{self.options[key]}'")
-        pred = " and ".join(preds) or "true()"
+        pred = str(self.options.get("predicate") or "").strip() or " and ".join(preds) or "true()"
         found = lsl.resolve_bypred(pred, 1, float(self.options["timeout"]))
         if not found:
             raise DeviceError(f"no LSL stream matching [{pred}] found within {self.options['timeout']} s")
@@ -184,15 +190,64 @@ class LSLInlet(Device):
         self.recording = True
         self.spawn(self._reader)
 
+    # a regularly sampled stream that sends nothing for this long has stopped (the sending program was closed, the
+    # amplifier lost its connection, the network dropped): say so once, and again when it comes back
+    SILENT_S = 2.0
+
     def _reader(self) -> None:
+        lat = float(self.options.get("latency") or 0.0)
+        srate = float(self.streams[self.stream_name].srate or 0)
+        silent_after = max(self.SILENT_S, 20.0 / srate) if srate else 0.0
+        last = self.clock()
+        self.silent_since: float | None = None
+        self.gaps: list[dict[str, float]] = []
         while not self.should_stop:
-            chunk, stamps = self.inlet.pull_chunk(timeout=0.05)
+            try:
+                chunk, stamps = self.inlet.pull_chunk(timeout=0.05)
+            except Exception as e:          # the stream is gone for good (pylsl LostError)
+                self._silent(last, f"{type(e).__name__}: {e}", final=True)
+                return
+            t = self.clock()
+            if not chunk:
+                if silent_after and self.silent_since is None and t - last > silent_after:
+                    self._silent(last, "no samples")
+                continue
+            if self.silent_since is not None:
+                self._back(t)
+            last = t
             for values, ts in zip(chunk, stamps):
-                self.emit(self.stream_name, ts, list(values), sync=False)
+                self.emit(self.stream_name, ts - lat, list(values), sync=False)
                 if self._gaze_idx is not None:
                     x, y = values[self._gaze_idx[0]], values[self._gaze_idx[1]]
                     if x == x and y == y:  # not NaN
                         self._latest = self.norm_to_window(x, y)
+
+    def _silent(self, last: float, why: str, final: bool = False) -> None:
+        self.silent_since = last
+        t0 = getattr(self.session, "t_session_start", None) if self.session is not None else None
+        when = f" {last - t0:.1f} s into the recording" if t0 is not None else ""
+        n = self.n_samples.get(self.stream_name, 0)
+        msg = (f"the LSL stream '{self.stream_name}' stopped sending{when} ({why}); the {n} samples recorded until "
+               "then are kept. Check that the program sending it (and its amplifier) is still running"
+               + ("" if final else "; EDGE goes on listening and records it again if it comes back"))
+        self.lost = msg
+        self.errors.append(msg)
+        self._warn(msg)
+
+    def _back(self, t: float) -> None:
+        gap = t - (self.silent_since or t)
+        self.gaps.append({"from": self.silent_since or t, "seconds": round(gap, 2)})
+        self.silent_since = None
+        msg = f"the LSL stream '{self.stream_name}' came back after {gap:.1f} s; the gap is missing from the recording"
+        self.errors.append(msg)
+        self._warn(msg)
+
+    def _warn(self, msg: str) -> None:
+        if self.session is not None:
+            try:
+                self.session.log(f"[edge] WARNING {self.id}: {msg}")
+            except Exception:
+                pass
 
     def latest_gaze(self):
         return self._latest

@@ -47,7 +47,10 @@ THRESHOLDS: dict[str, float] = {
 }
 WINDOW_S = 2.0               # the seconds of signal the metrics use
 TRIGGER_NAMES = {"trig", "trigger", "event", "user", "marker", "code", "markers", "status", "counter", "cnt",
-                 "time", "time_tick", "timestamp", "device_time_stamp", "system_time_stamp"}
+                 "time", "time_tick", "timestamp", "device_time_stamp", "system_time_stamp",
+                 "battery level", "validation indicator", "battery"}
+# channels in these units are not signals to judge (motion sensors, battery …) even inside an EEG stream
+NOT_SIGNAL_UNITS = {"g", "°/s", "deg/s", "%", "code", "bool", "codes"}
 SCALE_TO_UV = {"uv": 1.0, "µv": 1.0, "microvolts": 1.0, "mv": 1e3, "millivolts": 1e3, "v": 1e6, "volts": 1e6,
                "nv": 1e-3}
 
@@ -147,7 +150,7 @@ def impedance_status(kohm: float | None, thresholds: dict[str, float] | None = N
 
 
 def _is_data_channel(name: str, unit: str) -> bool:
-    return name.strip().lower() not in TRIGGER_NAMES and unit.strip().lower() not in ("code", "bool", "codes")
+    return name.strip().lower() not in TRIGGER_NAMES and unit.strip().lower() not in NOT_SIGNAL_UNITS
 
 
 def _worst(statuses: Iterable[str]) -> str:

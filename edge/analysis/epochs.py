@@ -176,6 +176,11 @@ def epochs(session: str | Path | Session, stream: str = "eeg", markers: Iterable
                 raise AnalysisError(f"stream {s['name']} has no channel {unknown[0]}; channels: {', '.join(all_ch)}")
         else:
             want = all_ch
+            su = dict(zip(s["channels"], s["units"])) if len(s["units"]) == len(s["channels"]) else {}
+            volts = [c for c in want if su.get(c, "").lower() in ("uv", "µv", "microvolts")]
+            if volts and len(volts) < len(want):      # an EEG stream with motion / battery channels: the EEG ones
+                notes.append(f"the EEG channels only ({len(volts)} of {len(want)}; the others are not in µV)")
+                want = volts
         times, data = sess.load(s, want)
         srate = s["srate"] or (1.0 / statistics.median([b - a for a, b in zip(times, times[1:]) if b > a])
                                if len(times) > 1 else 0.0)

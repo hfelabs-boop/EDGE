@@ -853,7 +853,20 @@ function addDevice(type, options = {}, idHint = null) {
 /* The Add device dialog (SPEC W7): groups from DEVICE_MENU and the trigger adapter's targets. */
 const DEVICE_MENU = [
   ["Eye tracker", [["tobii", "Tobii Pro eye tracker"], ["gazepoint", "Gazepoint eye tracker"], ["lsl_inlet", "Any eye tracker on LSL", {stream_type: "Gaze"}]]],
-  ["EEG / physiology", [["gtec", "g.tec amplifier (Unicorn, g.USBamp …)"], ["lsl_inlet", "Any LSL stream (EEG, physiology, motion …)", {stream_type: "EEG"}], ["mindware", "MindWare BioLab"]]],
+  ["EEG / physiology", [
+    ["gtec", "g.tec Unicorn", {mode: "unicorn", channel_names: ["standard"]}, {idHint: "eeg",
+      desc: "Unicorn Hybrid Black over Bluetooth: 8 EEG channels at 250 Hz (sites Fz C3 Cz C4 Pz PO7 Oz PO8), motion and battery. Needs the Unicorn Suite's Python API (UnicornPy) and the headset paired in Windows Bluetooth settings. Event times come from EDGE's clock: the Unicorn has no trigger input."}],
+    ["gtec", "g.tec g.USBamp / g.HIamp / g.Nautilus (g.NEEDaccess)", {mode: "gds", impedance_at_start: true, trigger_input: true, trigger: "serial"}, {idHint: "eeg",
+      desc: "Through g.NEEDaccess (pygds, installed with it; not the pygds on PyPI). Measures impedances before recording, records the digital inputs, and sends each marker's code into them through a USB trigger box: set its port."}],
+    ["gtec", "g.tec amplifier via LSL (Unicorn LSL, g.NEEDaccess LSL)", {mode: "lsl"}, {idHint: "eeg",
+      desc: "Records the stream of a g.tec LSL app. Unicorn LSL streams are recognised and their channels named."}],
+    ["mindware", "MindWare BioLab (markers via trigger box)", {trigger: "serial", pulse_ms: 10, srate: 500}, {idHint: "physio",
+      desc: "Event codes 1–255 into the BioNex Digital I/O, sample-exact. In BioLab: Configuration > Events > Synchronous Events, Event Mode Summary; set srate to BioLab's sample rate. Writes mindware_events.txt for the HRV, EDA and IMP apps."}],
+    ["mindware", "MindWare BioLab (network events, UDP)", {trigger: "udp", host: "127.0.0.1", udp_start: true}, {idHint: "physio",
+      desc: "Events over the network to BioLab 3.3+ (UDP port 1776), a few ms late. In BioLab: Configuration > Events > Network Events, UDP Events on, Trigger Mode Off, then select a file path."}],
+    ["mindware", "MindWare via LSL", {trigger: "none", lsl_type: "Physio"}, {idHint: "physio",
+      desc: "Live physiology from an LSL bridge into the session, on EDGE's clock (MindWare doesn't publish LSL itself: set the bridge's stream name or type)."}],
+    ["lsl_inlet", "Any LSL stream (EEG, physiology, motion …)", {stream_type: "EEG"}]]],
   ["Response box & inputs", [["serial_inputs", "Button box, fMRI buttons or scanner trigger (USB)"], ["labjack", "LabJack: buttons, light sensor, TTL in and out"],
     ["parallel_inputs", "Buttons or TTL on a parallel port"], ["voice_key", "Voice key (microphone)"]]],
   ["Send triggers to…", [["ttl_serial", "USB trigger box (any)"], ["parallel_port", "Parallel-port TTL"]]],
@@ -868,9 +881,10 @@ function deviceEntries() {
         out.push({group, type: "trigger_adapter", label: t.name, opts: {target: key}, idHint: key.split("_")[0] + "_trig",
           desc: `${t.wiring} Recorded in ${t.recorded_as}.`});
     }
-    for (const [type, label, opts] of list) {
+    for (const [type, label, opts, meta] of list) {
       const info = S.schema.devices[type]; if (!info) continue;
-      out.push({group, type, label, opts: opts || {}, desc: info.description || "", unavailable: info.available === false ? (info.unavailable_reason || "needs an extra package") : null});
+      out.push({group, type, label, opts: opts || {}, desc: meta?.desc || info.description || "", idHint: meta?.idHint || null,
+        unavailable: info.available === false ? (info.unavailable_reason || "needs an extra package") : null});
     }
   }
   if (!isSimple()) for (const type of Object.keys(S.schema.devices).filter((t) => t.startsWith("sim") || t === "mouse_gaze" || t === "ttl_loopback"))

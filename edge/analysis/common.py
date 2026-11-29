@@ -23,7 +23,8 @@ from ..export import ExportError, SessionTables, detect_factors, wide_trials
 NAN = float("nan")
 TRIGGER_CHANNELS = {"trig", "trigger", "event", "user", "marker", "code", "valid", "cnt", "time", "time_tick",
                     "device_time_stamp", "system_time_stamp", "fpogid", "fpogv", "bpogv", "lpv", "rpv", "cs",
-                    "left_valid", "right_valid", "left_pupil_valid", "right_pupil_valid", "lpmmv", "rpmmv"}
+                    "left_valid", "right_valid", "left_pupil_valid", "right_pupil_valid", "lpmmv", "rpmmv",
+                    "counter", "battery level", "validation indicator"}
 
 
 class AnalysisError(ExportError):
