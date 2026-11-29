@@ -22,14 +22,18 @@ def handle(app: Any, method: str, path: str, query: dict[str, str], body: Any) -
     from .server import BadRequest
     try:
         if method == "GET" and path == "/api/library":
+            from .. import features
+            if not features.enabled("task_library"):      # turned off: nothing to show (POSTs are refused)
+                return {"tasks": [], "categories": [], "problems": [], "themes": [], "enabled": False}, 200
             tasks = library.list_tasks(query.get("category") or None, query.get("search") or None,
                                        query.get("input") or None, query.get("language") or None,
                                        domain=query.get("domain") or None, theme=query.get("theme") or None)
             _, problems = library.discover()
             themes = [{"id": th, "title": library.THEME_TITLES[th], "about": library.THEME_ABOUT[th]}
-                      for th in library.THEMES]
+                      for th in library.THEMES] if features.enabled("defense_adaptations") else []
             return {"tasks": [t.to_dict() for t in tasks], "categories": library.categories(),
-                    "problems": problems, "themes": themes}, 200
+                    "problems": problems, "themes": themes, "enabled": True,
+                    "adaptations": features.enabled("defense_adaptations")}, 200
         if method == "POST" and path == "/api/library/new":
             if not isinstance(body, dict):
                 raise BadRequest("the request body must be a JSON object")

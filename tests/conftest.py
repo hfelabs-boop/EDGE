@@ -23,6 +23,21 @@ def run_headless(exp_dict, tmp_path, script=None, vp=None, simulate=False, **bac
     return summary, session, be
 
 
+def pytest_configure(config):
+    config.addinivalue_line("markers", "feature_defaults: run with EDGE's own feature defaults (the assistant off), "
+                                       "not with the assistant turned on for the test")
+
+
+@pytest.fixture(autouse=True)
+def _assistant_on_for_tests(request, monkeypatch):
+    """The assistant is off by default (edge/features.py); the suite exercises it, so it is turned on here the way a
+    lab would (EDGE_FEATURES), also for subprocesses. Tests of the defaults use @pytest.mark.feature_defaults."""
+    if request.node.get_closest_marker("feature_defaults") is None:
+        monkeypatch.setenv("EDGE_FEATURES", "assistant=on")
+    else:
+        monkeypatch.delenv("EDGE_FEATURES", raising=False)
+
+
 @pytest.fixture
 def run(tmp_path):
     def _run(d, **kw):

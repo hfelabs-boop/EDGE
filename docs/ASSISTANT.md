@@ -1,5 +1,13 @@
 # The assistant: build and change experiments by describing them
 
+> **The assistant is off by default.** On a new installation there is no Assistant button, no *Describe it* box on
+> Home and nothing of the assistant is loaded or sent anywhere. Turn it on in **⋯ › Preferences › Features**
+> (*Experiment assistant (AI)*), or in a terminal with `edge features enable assistant`; it appears at once, without
+> reloading. `edge features disable assistant` turns it off again. A lab or IT department can decide for everyone
+> with the environment variable `EDGE_FEATURES` (`EDGE_FEATURES="assistant=off"` keeps it off,
+> `assistant=on` turns it on); the switch then shows **Set by your lab** and can't be changed. While it is off, the
+> builder's assistant endpoints, `edge assistant …` and the *Build with the assistant* tutorial say how to turn it on.
+
 Open the **Assistant** (the button in the top bar, or **Ctrl+I**), describe what you want in your own words,
 and attach the files you already have: a trial list in Excel or CSV, pictures, a consent page, your
 instructions as text. The assistant changes the experiment you have open, checks it and test-runs it with a

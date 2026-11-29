@@ -104,7 +104,7 @@ const INSP = {
 };
 
 /* ================================================================== small helpers */
-const inspAssistant = () => (window.Assistant || (typeof Assistant !== "undefined" ? Assistant : null));
+const inspAssistant = () => (!EDGE.feature("assistant") ? null : window.Assistant || (typeof Assistant !== "undefined" ? Assistant : null));
 const inspEditable = () => { if (S.proposal) { toast("Apply or discard the assistant's changes first"); return false; } return true; };
 const inspCapWords = (k) => { const s = String(k).replace(/_/g, " "); return s.charAt(0).toUpperCase() + s.slice(1); };
 const inspCatClass = (type) => {

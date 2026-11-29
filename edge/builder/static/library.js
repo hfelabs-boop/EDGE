@@ -24,6 +24,7 @@ async function taskLibraryData(force = false) {
 
 /* The library dialog. opts.category opens one category. */
 async function openTaskLibrary(opts = {}) {
+  if (!EDGE.feature("task_library")) return toast("The task library is turned off. Turn it on in ⋯ › Preferences › Features.", {tone: "warning", ms: 8000});
   let data;
   try { data = await taskLibraryData(true); }
   catch (e) { return toast(`The task library couldn't be opened: ${e.message}`, {tone: "danger", ms: 8000}); }

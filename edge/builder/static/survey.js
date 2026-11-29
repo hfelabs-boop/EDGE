@@ -85,6 +85,10 @@ function surveySummary(value, onChange) {
     });
     box.append(ul);
   }
+  if (!EDGE.feature("surveys")) {          // Preferences › Features: no editor, no questionnaire library
+    box.append(h("p", {class: "help"}, "Surveys are turned off (⋯ › Preferences › Features): this survey still runs, but the survey editor and the questionnaire library are hidden."));
+    return box;
+  }
   box.append(h("div", {class: "sv-btns"},
     h("button", {type: "button", class: "btn sm primary", "data-fkey": "sv:edit", onclick: () => openSurveyEditor(0)}, icon("survey"), "Edit questions"),
     h("button", {type: "button", class: "btn sm", onclick: () => openLibrary((ins) => { onChange([...qs, {instrument: ins.id}]); toast(`Added ${ins.title}.`); })},
@@ -102,6 +106,7 @@ function surveyComp() {
 }
 
 function openSurveyEditor(index = 0) {
+  if (!EDGE.feature("surveys")) return toast("Surveys are turned off. Turn them on in ⋯ › Preferences › Features.", {tone: "warning", ms: 8000});
   const sel = S.sel;
   if (!SV.dlg) {
     if (!sel || sel.kind !== "component") return;
@@ -469,6 +474,8 @@ function svPreview() {
 
 /* the survey page shown in the screen preview (and its cache) */
 function surveyPreviewHtml(c, done) {
+  if (!EDGE.feature("surveys")) return '<p style="font:14px system-ui;padding:24px;color:#666">A survey with ' + (c.questions || []).length
+    + " question(s). Surveys are turned off in ⋯ › Preferences › Features: it still runs, but can't be previewed or edited here.</p>";
   const spec = {questions: c.questions || [], title: c.title, intro: c.intro, scores: c.scores, language: c.language, direction: c.direction};
   const key = JSON.stringify(spec);
   if (_svCache.key === key) return _svCache.html;
@@ -479,6 +486,7 @@ function surveyPreviewHtml(c, done) {
 
 /* ================================================================== the questionnaire library (dialog .lg) */
 function openLibrary(onPick, returnToEditor = false) {
+  if (!EDGE.feature("surveys")) return toast("Surveys are turned off. Turn them on in ⋯ › Preferences › Features.", {tone: "warning", ms: 8000});
   const filter = h("input", {class: "input", type: "search", placeholder: "Search: depression, Big Five, workload, consent…", "aria-label": "Search the questionnaires"});
   const grid = h("div", {class: "svlib-grid", role: "list"});
   let closeFn = () => {};

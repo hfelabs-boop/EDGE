@@ -827,6 +827,7 @@ class BuilderApp:
 # what each POST endpoint needs in its JSON body: field -> (type, required)
 POST_FIELDS: dict[str, dict[str, tuple[type | tuple[type, ...], bool]]] = {
     "/api/import": {"source": (str, True), "out": (str, False), "main": (str, False)},
+    "/api/features": {"id": (str, True), "enabled": (bool, True)},
     "/api/export": {"path": (str, True), "formats": (list, False), "layout": (str, False)},
     "/api/analyze": {"path": (str, True), "kind": (str, True), "options": (dict, False)},
     "/api/recording": {"experiment": (dict, True), "path": (str, False)},
@@ -998,10 +999,21 @@ def make_handler(app: BuilderApp):
                 raise ValueError("file too large")
             return self.rfile.read(n)
 
+        def _feature_off(self, path: str) -> bool:
+            """A turned-off feature's endpoint (edge/features.py ROUTES): 403 {error, feature}, nothing of it runs."""
+            from .. import features
+            fid = features.route_feature(self.command, path)
+            if fid:
+                self._json(features.refusal(fid), 403)
+                return True
+            return False
+
         def do_GET(self) -> None:  # noqa: N802
             if not self._guard():
                 return None
             u = urlparse(self.path)
+            if self._feature_off(u.path):
+                return None
             q = Query({k: v[0] for k, v in parse_qs(u.query).items()})
             try:
                 if u.path in ("/", "/index.html"):
@@ -1025,6 +1037,9 @@ def make_handler(app: BuilderApp):
                                        "files": app.list_files(q.get("status") == "1")})
                 if u.path == "/api/runs":
                     return self._json({"runs": app.list_runs()})
+                if u.path == "/api/features":     # ⋯ › Preferences › Features (edge/features.py)
+                    from .. import features
+                    return self._json({"features": features.all_features()})
                 if u.path.startswith("/api/assistant/"):
                     from ..assistant import api as assistant_api
                     check_fields(u.path, None, q)
@@ -1133,7 +1148,7 @@ def make_handler(app: BuilderApp):
                                            + (f" ({folder}/)" if folder and folder != "." else "")
                                            + ": choose the file again, or upload it (Change file…)"}, 400)
                 if u.path.startswith("/api/help/"):
-                    from .. import help as hp
+                    from .. import features, help as hp
                     what = u.path[len("/api/help/"):]
                     if what == "topics":
                         return self._json({"topics": hp.topics()})
@@ -1149,10 +1164,13 @@ def make_handler(app: BuilderApp):
                     if what == "tutorials":
                         return self._json({"tutorials": [{k: t.get(k) for k in ("id", "title", "level", "minutes", "learn",
                                                                                  "description")} | {"steps": len(t["steps"])}
-                                                          for t in hp.tutorials()]})
+                                                          for t in features.available_tutorials(hp.tutorials())]})
                     if what == "tutorial":
                         from ..templates import TEMPLATES
                         t = hp.tutorial(q["id"])
+                        off = features.tutorial_needs(t)
+                        if off:
+                            return self._json(features.refusal(off), 403)
                         start = t.get("start")
                         return self._json({"tutorial": t, "start_doc": TEMPLATES.get(start) if start and start != "keep" else None})
                     return self._json({"error": "not found"}, 404)
@@ -1176,6 +1194,8 @@ def make_handler(app: BuilderApp):
             if not self._guard():
                 return None
             u = urlparse(self.path)
+            if self._feature_off(u.path):
+                return None
             q = Query({k: v[0] for k, v in parse_qs(u.query).items()})
             try:
                 if u.path.startswith("/api/assistant/") and u.path not in RAW_BODY \
@@ -1224,8 +1244,23 @@ def make_handler(app: BuilderApp):
                     # that Try it's own session folder (edge/play.py BrowserBackend.save_audio), never a path from here
                     return self._json(app.play.audio(q["file"], self._raw(AUDIO_UPLOAD_LIMIT)))
                 body = self._body_cached()
+                if u.path == "/api/features":
+                    from .. import features
+                    if "application/json" not in (self.headers.get("Content-Type") or "").lower():
+                        return self._json({"error": "send the request as JSON (Content-Type: application/json)"}, 415)
+                    try:
+                        row = features.set_feature(body["id"], body["enabled"])
+                    except features.FeatureError as e:
+                        return self._json({"error": str(e)}, 400)
+                    w = getattr(app, "hardware_watcher", None)
+                    if row["id"] == "plug_and_play" and not row["enabled"] and w is not None:
+                        w.stop()              # plug and play turned off: stop watching the ports now
+                    return self._json({"ok": True, "feature": row, "features": features.all_features()})
                 if u.path == "/api/import":
+                    from .. import features
                     from ..importers import ImportError_
+                    if not features.enabled("importers") and not str(body["source"]).lower().endswith(".edgez"):
+                        return self._json(features.refusal("importers"), 403)     # an EDGE bundle still opens
                     try:
                         return self._json(app.import_source(body["source"], body.get("out"), body.get("main")))
                     except (ImportError_, storage.DocumentError) as e:

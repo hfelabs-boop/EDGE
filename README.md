@@ -9,6 +9,7 @@ every device as part of the experiment, not something bolted on afterwards.
 ```
 edge                               # open the builder on your experiments folder (or double-click the EDGE icon)
 edge wizard                        # answer a few questions in the terminal, get a finished experiment
+edge features enable assistant     # the assistant is off until you turn it on
 edge assistant setup               # describe experiments in plain words: Claude, OpenAI-compatible, Ollama or LM Studio
 edge mcp                           # let Claude / VS Code build experiments from plain-language requests
 edge run study.yaml --dry-run      # simulated devices + virtual participant, takes seconds
@@ -53,7 +54,8 @@ edge report data/012_1_study_…     # timing, data-integrity and sync report
    **`UNINSTALL.command`** (or `sh UNINSTALL.sh`): it deletes what the installer made and keeps your experiments and data.
 2. Open EDGE. On **Home**, click **Answer a few questions**: what participants see, how they respond,
    timing, practice ("until 80% correct"), blocks. You get a finished experiment, already checked by a
-   virtual participant: *"64 trials, about 6 minutes"*. Or **Describe it** to the [assistant](#describe-it-the-assistant).
+   virtual participant: *"64 trials, about 6 minutes"*. Or, once you have turned it on, **Describe it** to the
+   [assistant](#describe-it-the-assistant).
 3. Look at the **storyboard**, press **Try it** to do the task yourself, change what you like (the button next
    to each property turns any value into a trial-list column), test it on the **Test** page and run a
    participant on the **Run** page.
@@ -62,6 +64,10 @@ The builder starts in **Simple** mode with only the essentials; **Expert** shows
 [Getting started](docs/GETTING_STARTED.md) walks through it in 15 minutes.
 
 ## Describe it: the assistant
+
+The assistant is **off** on a new installation. Turn it on in **⋯ › Preferences › Features** (*Experiment
+assistant (AI)*), or with `edge features enable assistant`; until then nothing of it is loaded and nothing is sent
+anywhere.
 
 ![The assistant previewing a Stroop task it built](docs/assistant.png)
 
@@ -89,6 +95,18 @@ Attached files are copied into the experiment's folder (`conditions/`, `images/`
 use them. With Ollama or LM Studio nothing leaves the computer; with an online service, what you type, the
 experiment and the attached files are sent to that company, never your participants' data. The assistant is
 optional: everything else works without it. See [docs/ASSISTANT.md](docs/ASSISTANT.md).
+
+### Turning features on and off
+
+**⋯ › Preferences › Features** has a switch for each part of EDGE you may not need: the experiment assistant (off
+by default), the task library and its operational adaptations, detecting hardware when it is plugged in, the
+experimenter console (participant queue, notes, pause / stop), eye & signal analyses on the Data page, importing from
+other software, surveys and the questionnaire library, and the interactive tutorials. A change applies at once,
+without reloading. In a terminal: `edge features`, `edge features enable <id>`, `edge features disable <id>`.
+The choice is kept in `features.json` in your EDGE settings folder. A lab or IT department can set features for
+everyone with the environment variable `EDGE_FEATURES` (for example `EDGE_FEATURES="assistant=off,plug_and_play=on"`);
+those rows show **Set by your lab** and can't be changed in the builder. A turned-off feature is really off: its
+buttons disappear and the builder, `edge` commands and MCP tools refuse it.
 
 ## Learn EDGE
 
@@ -304,7 +322,7 @@ claude mcp add edge -- edge mcp --root .          # Claude Code (VS Code: .vscod
 > "Build a 2-back task with letters, 3 blocks of 30 trials, g.tec EEG over LSL and TTL triggers,
 > dry-run it and give me the expected session length."
 
-The 61 tools cover building experiments (including the design wizard and questionnaires) and editing them (with all-or-nothing batch edits), devices,
+The 62 tools cover building experiments (including the design wizard and questionnaires) and editing them (with all-or-nothing batch edits), devices,
 validation, dry runs, real runs, preflight, lock and verify, session analysis, exports, undo and
 version history, and opening the visual builder. Edits are validated, backed up and show up live in an open builder.
 See [docs/MCP.md](docs/MCP.md).

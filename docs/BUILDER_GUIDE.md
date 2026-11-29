@@ -10,7 +10,7 @@ computer: nothing leaves it unless you set up an online [assistant](ASSISTANT.md
 
 | area | what it's for |
 |---|---|
-| **App bar** (top) | the experiment's name (click it for the **Experiment menu**), the save state, the five workspaces **Build · Measures · Test · Run · Data**, Undo / Redo, **Try it**, **Assistant**, Help (**?**) and **⋯** (Preferences, Keyboard shortcuts, Find connected devices, Check this computer, Make a support bundle, About EDGE) |
+| **App bar** (top) | the experiment's name (click it for the **Experiment menu**), the save state, the five workspaces **Build · Measures · Test · Run · Data**, Undo / Redo, **Try it**, **Assistant** (once turned on), Help (**?**) and **⋯** (Preferences, Keyboard shortcuts, Find connected devices, Check this computer, Make a support bundle, About EDGE) |
 | **Status bar** (bottom) | problems (*No problems*, *1 to fix*, *2 to check*), the number of trials and the estimated time, whether the current version has been tested (*Not tested yet · Test now*, *Tested 2 min ago*, *Changed since the last test*), the devices, the save time, **Simple · Expert**, and **Ctrl K Search** |
 | **Companion column** (right, optional) | **Assistant** and **Help** as two tabs next to your work. At 1024–1279 px it shares the right column with **Properties** |
 
@@ -72,7 +72,8 @@ always finds everything.
 
 **Home** (click the logo) is where you start and where your experiments are listed.
 
-* **What do you want to build?** **Describe it**: the [assistant](ASSISTANT.md) builds a first version from your
+* **What do you want to build?** **Describe it** (once the assistant is turned on in ⋯ › Preferences › Features;
+  without it Home starts with **Answer a few questions**): the [assistant](ASSISTANT.md) builds a first version from your
   description and your files (attach a trial list, pictures, a consent page). It shows **Set up the assistant**
   until a model is set up.
 * **Answer a few questions** (the design wizard), **Start from an example**, **Blank experiment** and **Import**.
@@ -534,10 +535,39 @@ bundle). Changes apply as you make them; Undo reverts them.
 
 ## The assistant
 
-**Assistant** (top right, Ctrl+I) opens the assistant next to your work: describe a change or a whole
+The assistant is off until you turn it on (⋯ › Preferences › Features, see below). **Assistant** (top right,
+Ctrl+I) then opens the assistant next to your work: describe a change or a whole
 experiment in your own words, attach your files, and review the result as a preview before you **Apply** it (one
 step that **Undo** reverts). It runs on Claude (Anthropic), an OpenAI-compatible service, or locally with Ollama or
 LM Studio. See [The assistant](ASSISTANT.md) and the tutorial *Build with the assistant*.
+
+## Turning features on and off
+
+**⋯ › Preferences › Features** lists the parts of EDGE you can switch off when your lab doesn't use them, each with
+a switch and one sentence about what it does. A change applies at once, without reloading the page.
+
+| Feature | On a new installation | When it is off |
+|---|---|---|
+| **Experiment assistant (AI)** | off | no Assistant button, no *Describe it* box on Home, no "Ask the assistant" in Ctrl+K, no assistant tab or tutorial |
+| **Task library** | on | no Task library card on Home, link in the examples, or Ctrl+K action |
+| **Operational adaptations in the library** | on | the library has no *Operational adaptations* entry and no links to them |
+| **Detect hardware when it is plugged in** | on | no notices when a device is plugged in, no *Connected* chips; **Find connected devices** still looks when you ask |
+| **Experimenter console** | on | no study-day card (participant queue), notes, pause or stop-with-a-reason on the Run page |
+| **Eye & signal analyses on the Data page** | on | no *Eye & signals* tab on the Data page |
+| **Import from other software** | on | no Import buttons (PsychoPy, E-Prime, …, PsyToolkit); an EDGE bundle (.edgez) still opens |
+| **Surveys** | on | no Survey item to add, no survey editor or questionnaire library (existing surveys still run) |
+| **Interactive tutorials** | on | no *Learn by doing* on Home or in Help |
+
+Turned off means off, not only hidden: the builder refuses the feature's requests ("… is turned off. Turn it on in
+⋯ › Preferences › Features."), and so do its `edge` commands and the MCP tools. In a terminal, `edge features`
+lists them with their state, `edge features enable <id>` and `edge features disable <id>` change one (ids:
+`assistant`, `task_library`, `defense_adaptations`, `plug_and_play`, `study_day`, `analysis`, `importers`,
+`surveys`, `tutorials`). The choice is saved in `features.json` in your EDGE settings folder (next to the assistant
+settings; `EDGE_CONFIG_DIR` moves it), for your user account on this computer.
+
+**Set by your lab.** A lab or IT department can fix features for everyone on a computer with the environment
+variable `EDGE_FEATURES`, for example `EDGE_FEATURES="assistant=off,plug_and_play=on"`. It wins over the switches:
+those rows show **Set by your lab** with a lock and can't be changed in the builder or with `edge features`.
 
 ## Saving, history and sharing
 

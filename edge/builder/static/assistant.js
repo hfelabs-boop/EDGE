@@ -104,6 +104,8 @@ const Assistant = (() => {
   /* /api/assistant/* answers carry an "error" field of their own (a failed job, a failed connection test, a model list
    * that couldn't be read) inside a normal 200 answer, so only an HTTP error status counts as a failure here. */
   async function aapi(path, body) {
+    // turned off in Preferences › Features after this file was loaded: nothing is sent (the server would refuse)
+    if (EDGE.feature && !EDGE.feature("assistant")) throw Object.assign(new Error("The experiment assistant is turned off. Turn it on in ⋯ › Preferences › Features."), {status: 403, data: {feature: "assistant"}});
     const opt = body === undefined ? {} : {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)};
     const r = await fetch(path, opt);
     let j;
@@ -2257,13 +2259,14 @@ const Assistant = (() => {
     });
     EDGE.palette.setFallback((text) => {
       const t = String(text || "").trim();
-      if (!t || st.unavailable || prefs.get("assistant.hidden", false)) return null;
+      if (!t || st.unavailable || prefs.get("assistant.hidden", false) || (EDGE.feature && !EDGE.feature("assistant"))) return null;
       return {label: `Ask the assistant: “${t.length > 60 ? t.slice(0, 57) + "…" : t}”`,
         run: () => open({text: t, send: t.split(/\s+/).length >= 3 && !!(st.view && st.view.configured)})};
     });
-    EDGE.palette.register({id: "assistant.new", label: "Assistant: new conversation", group: "Assistant", icon: "assistant",
+    EDGE.palette.register({id: "assistant.new", label: "Assistant: new conversation", group: "Assistant", icon: "assistant", feature: "assistant",
       run: () => { open({}); newConversation(); }});
-    EDGE.palette.register({id: "assistant.settings", label: "Assistant settings", group: "Assistant", icon: "settings", run: () => openSettings()});
+    EDGE.palette.register({id: "assistant.settings", label: "Assistant settings", group: "Assistant", icon: "settings", feature: "assistant", run: () => openSettings()});
+    EDGE.on("features", (d) => { if ((d?.changed || []).includes("assistant") && EDGE.feature("assistant")) { if (!st.panelBuilt) init(); else refreshStatus(); } });
   } catch (e) { console.error("EDGE assistant: couldn't connect to the app", e); }
   if (document.readyState !== "loading") setTimeout(() => { if (!st.panelBuilt) init(); }, 0);
 

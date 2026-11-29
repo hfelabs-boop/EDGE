@@ -22,6 +22,9 @@ def run_once(experiment: str | Path, message: str, *, attachments: list[str | Pa
              dry_run: bool = True, save: bool = True) -> dict[str, Any]:
     """Run one request against an experiment file with the configured service; return the job result
     (``edge assistant ask`` without the printing). Saves the file (with a backup) when ``save`` and it changed."""
+    from .. import features
+    if not features.enabled("assistant"):        # turned off (edge features): nothing is sent anywhere
+        raise AssistantError("feature_off", features.message("assistant"), "Turn it on with: edge features enable assistant")
     from ..editing import ExperimentDoc
     from .agent import AssistantRequest, EventSink
     from .attachments import store_attachment

@@ -330,7 +330,9 @@ function findFlowPath(pred) { let out = null; walkFlow((n, p) => { if (!out && n
 async function boot() {
   decorateIcons();
   S.schema = await api("/api/schema");
-  try { S.tutorials = (await api("/api/help/tutorials")).tutorials; } catch { S.tutorials = []; }
+  await loadFeatures();                               // which parts are turned on (⋯ › Preferences › Features)
+  if (featureOn("assistant")) await loadAssistant();  // turned off: assistant.js is never loaded
+  await loadTutorials();
   await refreshFiles();
   const files = S.files || [];
   const params = new URLSearchParams(location.search);
@@ -675,8 +677,8 @@ async function openDialog() {
   });
   draw();
   ui.dialog({title: "Open an experiment", icon: "folder", size: "md", body: h("div", {class: "qo"}, search, list),
-    buttons: [{label: "Import…", value: null, left: true, kind: "ghost"}, {label: "Cancel", value: null}], initialFocus: search,
-    onOpen: (dlg, close) => { closeIt = close; dlg.querySelector("footer .btn.left").onclick = () => { close(null); chooseImportFiles(); }; }});
+    buttons: [...(featureOn("importers") ? [{label: "Import…", value: null, left: true, kind: "ghost"}] : []), {label: "Cancel", value: null}], initialFocus: search,
+    onOpen: (dlg, close) => { closeIt = close; const imp = dlg.querySelector("footer .btn.left"); if (imp) imp.onclick = () => { close(null); chooseImportFiles(); }; }});
 }
 function statusChip(f) {
   if (!f || !f.sessions) return null;
@@ -722,8 +724,8 @@ async function examplesGallery() {
     // the timing test's first screen is a flash patch in a corner: its icon says more than a black box
     if (!["blank", "timing_test"].includes(key) && typeof drawThumbnail === "function") api(`/api/template?name=${encodeURIComponent(key)}`).then((d) => thumb.replaceWith(thumbTile(normalize(d)))).catch(() => {});
   }
-  const more = h("p", {class: "t-2 t-small"}, "Looking for a classic paradigm (flanker, n-back, go/no-go …)? ",
-    h("button", {type: "button", class: "linkbtn", onclick: () => { closeIt(); openTaskLibrary(); }}, "Open the task library"));
+  const more = featureOn("task_library") ? h("p", {class: "t-2 t-small"}, "Looking for a classic paradigm (flanker, n-back, go/no-go …)? ",
+    h("button", {type: "button", class: "linkbtn", onclick: () => { closeIt(); openTaskLibrary(); }}, "Open the task library")) : null;
   ui.dialog({title: "Start from an example", icon: "storyboard", size: "lg", body: h("div", {class: "ex-body"}, grid, more), buttons: [{label: "Cancel", value: null}],
     onOpen: (_d, close) => { closeIt = close; }});
 }
@@ -749,6 +751,7 @@ async function startWizard() {
 /* The experiment's folder keeps its sub-folders (img/blue.png stays img/blue.png); files chosen one by one are
  * put where the experiment looks for them by the server. The server also decides which file is the experiment. */
 function chooseImportFiles() {
+  if (!featureOn("importers")) return toast("Import from other software is turned off. Turn it on in ⋯ › Preferences › Features.", {tone: "warning", ms: 8000});
   const pick = (folder) => {
     const inp = h("input", {type: "file", multiple: true, style: "display:none", onchange: (e) => { importFiles([...e.target.files]); inp.remove(); }});
     if (folder) { inp.webkitdirectory = true; inp.setAttribute("webkitdirectory", ""); }
@@ -978,7 +981,7 @@ function assistantApi() {
   try { if (window.Assistant) return window.Assistant; if (typeof Assistant !== "undefined") return Assistant; } catch { /* not loaded */ }
   return null;
 }
-const assistantOn = () => !!assistantApi() && !EDGE.prefs.get("assistant.hidden", false);
+const assistantOn = () => featureOn("assistant") && !!assistantApi() && !EDGE.prefs.get("assistant.hidden", false);
 const assistantReady = () => { try { return assistantOn() && !!assistantApi().status?.()?.configured; } catch { return false; } };
 
 const LEVELS = {error: ["Must fix", "error", "danger"], warning: ["Worth checking", "warning", "warning"],
@@ -1429,7 +1432,7 @@ async function renderData() {
   let t;
   try {
     const [tables, analysis] = await Promise.all([api(`/api/session_tables?path=${encodeURIComponent(D.sel)}`),
-      api(`/api/analysis_info?path=${encodeURIComponent(D.sel)}`).catch(() => null)]);   // Eye & signals tab
+      featureOn("analysis") ? api(`/api/analysis_info?path=${encodeURIComponent(D.sel)}`).catch(() => null) : null]);   // Eye & signals tab (off: no tab)
     t = tables;
     t.analysis = analysis;
   }
@@ -1478,7 +1481,7 @@ async function renderData() {
     : h("div", {class: "table-wrap data-table", id: "data-table", role: "tabpanel"}, dataTable(tb.columns, tb.rows, dict));
   if (D.sub === "analysis") renderAnalysis(panel, D.sel, t.analysis);      // analysis.js
   const more = tb.total > tb.rows.length ? h("p", {class: "t-caption"}, `Showing the first ${tb.rows.length} of ${tb.total} rows. Export to see them all.`) : null;
-  const notes = !sess.dry_run && typeof sessionNotesBox === "function" ? sessionNotesBox(D.sel) : "";     // console.js
+  const notes = !sess.dry_run && featureOn("study_day") && typeof sessionNotesBox === "function" ? sessionNotesBox(D.sel) : "";     // console.js
   main.replaceChildren(head, alerts, notes, tabs, panel, more || "", h("p", {class: "t-caption data-path"}, "Folder: ", h("span", {class: "mono"}, D.sel)));
   const focusTab = main.querySelector('[role=tab][aria-selected="true"]');
   if (renderData._focusTab && focusTab) focusTab.focus();
@@ -1598,7 +1601,7 @@ function renderHome() {
       try { A.mountComposer(desc, {variant: "home", compact: returning}); HOME.mounted = variant; } catch (e) { console.error("EDGE: the Describe card failed", e); }
     }
     mounted = desc.childElementCount > 0;
-  }
+  } else if (desc.childElementCount) { desc.replaceChildren(); HOME.mounted = null; }    // the assistant was turned off
   desc.hidden = !mounted;
   desc.classList.toggle("compact", returning);
   $("#home-hero").className = "home-hero " + (returning ? "returning" : "first") + (mounted ? "" : " no-assistant");
@@ -1619,12 +1622,13 @@ function renderHomeStart(returning, withDescribe) {
     h("span", {class: `tile ${tone}`}, icon(ic, "l")), h("span", {class: "txt"}, h("b", {}, title), h("span", {class: "t-small t-2"}, text)));
   const wizard = () => startWizard(), example = () => examplesGallery(), blank = () => createFromTemplate("blank"), imp = () => chooseImportFiles();
   const lib = () => openTaskLibrary();      // library.js: classic tasks, ready to run
+  const withLib = featureOn("task_library"), withImport = featureOn("importers");
   if (returning) {
     const chip = (id, ic, label, run) => h("button", {class: "btn", id, onclick: run}, icon(ic), label);
-    const imb = chip("home-import", "import", "Import", imp);
+    const imb = withImport ? homeImportTarget(chip("home-import", "import", "Import", imp)) : null;
     el.replaceChildren(h("div", {class: "start-row"}, withDescribe ? h("span", {class: "t-2"}, "or") : h("span", {class: "t-2"}, "Start a new experiment:"),
       chip("home-wizard", "checklist", "Answer a few questions", wizard), chip("home-example", "storyboard", "Start from an example", example),
-      chip("home-library", "book", "Task library", lib), chip("home-blank", "file", "Blank experiment", blank), homeImportTarget(imb)));
+      withLib ? chip("home-library", "book", "Task library", lib) : null, chip("home-blank", "file", "Blank experiment", blank), imb));
     return;
   }
   const imp2 = card("home-import", "import", "neutral", "Import", "PsychoPy, E-Prime, OpenSesame, jsPsych, Inquisit, Presentation, Gorilla, Psychtoolbox, PsyToolkit. Drop the files here.", imp);
@@ -1635,9 +1639,9 @@ function renderHomeStart(returning, withDescribe) {
   el.replaceChildren(
     wiz,
     card("home-example", "storyboard", "neutral", "Start from an example", "Stroop, oddball (EEG), free viewing, survey…", example),
-    card("home-library", "book", "neutral", "Task library", "Classic tasks ready to run: flanker, go/no-go, n-back, Simon…", lib),
+    withLib ? card("home-library", "book", "neutral", "Task library", "Classic tasks ready to run: flanker, go/no-go, n-back, Simon…", lib) : null,
     card("home-blank", "file", "neutral", "Blank experiment", "One empty screen.", blank),
-    homeImportTarget(imp2));
+    withImport ? homeImportTarget(imp2) : null);
 }
 function renderHomeFirst() {
   const el = $("#home-first"); if (!el) return;
@@ -1900,7 +1904,7 @@ async function renderHelpPanel() {
   const row = (ic, label, run, extra) => h("button", {class: "help-row", onclick: run}, ic ? icon(ic) : null, h("span", {class: "lbl"}, label), extra || null, icon("chev-right", "chev"));
   const parts = [];
   const last = EDGE.prefs.get("tutorial.last", null);
-  if (last && !T.tut && last.i < last.n) parts.push(h("div", {class: "alert info help-continue"}, icon("learn"), h("div", {},
+  if (last && !T.tut && last.i < last.n && featureOn("tutorials")) parts.push(h("div", {class: "alert info help-continue"}, icon("learn"), h("div", {},
     h("b", {}, `Continue: ${last.title}`), `Step ${last.i + 1} of ${last.n}.`,
     h("div", {class: "actions"}, h("button", {class: "btn sm primary", onclick: () => startTutorial(last.id, {resumeAt: last.i})}, "Continue"),
       h("button", {class: "btn sm ghost", onclick: () => { EDGE.prefs.set("tutorial.last", null); renderHelpPanel(); }}, "Forget it")))));
@@ -1994,11 +1998,13 @@ function markTutorialDone(id) { try { const d = new Set(JSON.parse(localStorage.
 
 async function startTutorial(id, {resumeAt = null, fromUrl = false} = {}) {
   let r;
+  if (!featureOn("tutorials")) return toast("Interactive tutorials are turned off. Turn them on in ⋯ › Preferences › Features.", {tone: "warning", ms: 8000});
   const known = (S.tutorials || []).map((t) => t.id);
   const norm = String(id || "").trim().toLowerCase().replace(/[-\s]+/g, "_");
   id = known.includes(id) ? id : known.find((k) => k === norm) || (known.filter((k) => k.startsWith(norm)).length === 1 ? known.find((k) => k.startsWith(norm)) : id);
   try { r = await api(`/api/help/tutorial?id=${encodeURIComponent(id)}`); }
   catch (e) {
+    if (e.data?.feature === "assistant") return toast("This tutorial is about the assistant: turn on the assistant first (⋯ › Preferences › Features).", {tone: "warning", ms: 8000});
     return toast(e.status === 404 ? `There is no tutorial called “${id}”. Open Help to see the tutorials.` : `The tutorial can't start: ${e.message}`,
       {tone: "warning", ms: 8000, action: {label: "Open Help", run: () => openHelp()}});
   }
@@ -2645,6 +2651,7 @@ function renderShell() {
   $("#btn-try").dataset.tip = S.proposal ? `Try the proposed version (${MOD}+Enter)` : `Try it yourself, right here (${MOD}+Enter)`;
   $("#assistant-toggle").hidden = !assistantOn();
   $("#companion-tab-assistant").hidden = !assistantOn();
+  $("#appbar-import").hidden = $("#btn-import").hidden = !featureOn("importers");      // Preferences › Features
   const devs = S.exp?.devices || [];
   const sd = $("#sb-devices");
   sd.textContent = devs.length && !home ? countWord(devs.length, "device") : "";
@@ -2782,6 +2789,88 @@ function routeFromHash(initial = false) {
   }
 }
 
+/* ================================================================== Features (⋯ › Preferences › Features)
+ * Which parts of EDGE are turned on (edge/features.py: features.json in the user's settings folder, or EDGE_FEATURES
+ * set by the lab, shown locked). Loaded at boot from /api/features; a change is posted there and applied at once:
+ * EDGE emits "features" ({on, changed}) and every module shows or hides its entry points, no reload. A turned-off
+ * feature's endpoints answer 403, so the builder never calls them: with the assistant off, assistant.js is not even
+ * loaded (loadAssistant), and nothing of it polls. */
+const FEAT = {rows: [], on: {}};
+function featureOn(id) { return Object.prototype.hasOwnProperty.call(FEAT.on, id) ? !!FEAT.on[id] : id !== "assistant"; }
+function featureRows() { return FEAT.rows.slice(); }
+/* Item types whose feature is turned off: left out of the item palettes (existing items still show and run). */
+const FEATURE_TYPES = {survey: "surveys"};
+function typeOff(type) { return !!FEATURE_TYPES[type] && !featureOn(FEATURE_TYPES[type]); }
+async function loadFeatures() {
+  try { FEAT.rows = (await api("/api/features")).features || []; } catch { FEAT.rows = []; }
+  FEAT.on = Object.fromEntries(FEAT.rows.map((f) => [f.id, !!f.enabled]));
+}
+async function loadTutorials() {
+  if (!featureOn("tutorials")) { S.tutorials = []; return; }
+  try { S.tutorials = (await api("/api/help/tutorials")).tutorials; } catch { S.tutorials = []; }
+}
+let _assistantLoading = null;
+/* assistant.js (and its stylesheet) on demand: only while the assistant is turned on. */
+function loadAssistant() {
+  if (assistantApi()) return Promise.resolve(true);
+  if (_assistantLoading) return _assistantLoading;
+  _assistantLoading = new Promise((done) => {
+    if (!document.querySelector('link[href="/static/assistant.css"]')) {
+      const l = document.createElement("link"); l.rel = "stylesheet"; l.href = "/static/assistant.css"; document.head.append(l);
+    }
+    const sc = document.createElement("script");
+    sc.src = "/static/assistant.js";
+    sc.onload = () => done(true);
+    sc.onerror = () => { _assistantLoading = null; done(false); };
+    document.body.append(sc);
+  });
+  return _assistantLoading;
+}
+async function setFeature(id, on) {
+  const r = await api("/api/features", {id, enabled: !!on});
+  FEAT.rows = r.features || FEAT.rows;
+  FEAT.on = Object.fromEntries(FEAT.rows.map((f) => [f.id, !!f.enabled]));
+  await applyFeatures([id]);
+  return r.feature;
+}
+async function applyFeatures(changed = []) {
+  if (featureOn("assistant")) {
+    if (changed.includes("assistant")) EDGE.prefs.set("assistant.hidden", null);    // turned on: shown
+    await loadAssistant();
+  } else if (EDGE.companion.isOpen("assistant")) EDGE.companion.close();
+  if (changed.some((id) => id === "tutorials" || id === "assistant")) await loadTutorials();
+  if (T.tut && !(S.tutorials || []).some((t) => t.id === T.tut.id)) stopTutorial();      // its feature was turned off
+  if (!featureOn("task_library") && typeof TASKLIB !== "undefined") TASKLIB.data = null;
+  if (changed.some((id) => id === "task_library" || id === "defense_adaptations") && typeof TASKLIB !== "undefined") { TASKLIB.data = null; TASKLIB.cat = ""; TASKLIB.theme = ""; }
+  EDGE.emit("features", {on: {...FEAT.on}, changed});
+  HOME.mounted = null;
+  renderAll();
+  if (S.ws === "data" && typeof renderData === "function") renderData();
+  if (EDGE.companion.isOpen("help")) renderHelpPanel().catch(() => { /* redrawn when opened */ });
+}
+/* The Features block of Preferences: a switch and a sentence per feature; lab-set ones are locked. */
+function featuresBlock(onChange) {
+  const box = h("div", {class: "pref-stack feat-list", id: "pref-features"});
+  const draw = () => {
+    const rows = featureRows();
+    if (!rows.length) { box.replaceChildren(h("p", {class: "t-small t-2"}, "The list of features couldn't be loaded.")); return; }
+    box.replaceChildren(...rows.map((f) => {
+      const sw = ui.switch(f.enabled, async (v) => {
+        sw.switchButton.disabled = true;
+        try { await setFeature(f.id, v); toast(`${f.title}: ${v ? "on" : "off"}.`); }
+        catch (e) { toast(e.message, {tone: "danger", ms: 8000}); }
+        draw(); if (onChange) onChange(f.id);
+      }, {label: f.title, caption: f.description, id: `feat-${f.id}`});
+      if (f.locked) sw.switchButton.disabled = true;
+      return h("div", {class: "feat-row" + (f.locked ? " locked" : ""), "data-feature": f.id}, sw,
+        f.locked ? h("span", {class: "chip outline feat-lab", title: "Set by your lab or IT department on this computer (EDGE_FEATURES). It can't be changed here."},
+          icon("lock"), "Set by your lab") : null);
+    }));
+  };
+  draw();
+  return box;
+}
+
 /* ================================================================== Preferences (§W14), shortcuts, About */
 function setTheme(v) {
   if (v === "light" || v === "dark") document.documentElement.dataset.theme = v; else delete document.documentElement.dataset.theme;
@@ -2801,12 +2890,25 @@ function preferencesDialog() {
   };
   const theme = document.documentElement.dataset.theme || "system";
   const assistantRow = h("div", {class: "pref-stack"});
-  if (assistantApi()) {
-    const show = ui.switch(!EDGE.prefs.get("assistant.hidden", false), (v) => { EDGE.prefs.set("assistant.hidden", !v); if (!v) EDGE.companion.close(); renderShell(); if (S.ws === "home") { HOME.mounted = null; renderHome(); } }, {label: "Show the assistant"});
+  const drawAssistantRow = () => {
+    assistantRow.replaceChildren();
+    if (!featureOn("assistant")) {
+      assistantRow.append(h("p", {class: "t-small t-2"}, "Turned off. Turn on “Experiment assistant (AI)” under Features below to describe changes in plain words."));
+      return;
+    }
+    if (!assistantApi()) { assistantRow.append(h("p", {class: "t-small t-2"}, "The assistant isn't available in this version of the builder.")); return; }
     const auto = ui.switch(!!EDGE.prefs.get("assistant.autoApply", false), (v) => EDGE.prefs.set("assistant.autoApply", v), {label: "Apply its changes right away (you can always undo)",
       caption: "Changes that replace most of the experiment, or that clash with your edits, are always shown first."});
-    put(assistantRow, h("div", {class: "pref-inline"}, show, h("button", {class: "btn sm", onclick: () => assistantApi()?.openSettings?.()}, "Assistant settings…")), auto);
-  } else assistantRow.append(h("p", {class: "t-small t-2"}, "The assistant isn't available in this version of the builder."));
+    put(assistantRow, h("div", {class: "pref-inline"}, h("button", {class: "btn sm", onclick: () => assistantApi()?.openSettings?.()}, "Assistant settings…")), auto);
+  };
+  drawAssistantRow();
+  const tutorialsRow = h("div", {});
+  const drawTutorialsRow = () => tutorialsRow.replaceChildren(featureOn("tutorials") ? h("button", {class: "btn sm", onclick: async () => {
+      if (!(await ui.confirm({title: "Reset tutorial progress?", message: "Every tutorial shows as not done again. Your experiments are not touched.", ok: "Reset progress"}))) return;
+      try { localStorage.removeItem("edge.tutorials.done"); } catch { /* private mode */ }
+      EDGE.prefs.set("tutorial.last", null); toast("Tutorial progress reset."); if (S.ws === "home") renderHome();
+    }}, "Reset tutorial progress") : h("p", {class: "t-small t-2"}, "Turned off (Features below)."));
+  drawTutorialsRow();
   const body = h("div", {class: "prefs"},
     row("View", ui.seg([{value: "simple", label: "Simple"}, {value: "expert", label: "Expert"}], S.mode, (v) => setMode(v)), "Simple shows the essentials; Expert shows every option."),
     row("Theme", ui.seg([{value: "system", label: "System"}, {value: "light", label: "Light", icon: "sun"}, {value: "dark", label: "Dark", icon: "moon"}], theme, setTheme)),
@@ -2815,12 +2917,10 @@ function preferencesDialog() {
     row("Assistant", assistantRow),
     row("Devices", ui.switch(!!EDGE.prefs.get("hardware.autoAdd", false), (v) => EDGE.prefs.set("hardware.autoAdd", v),
       {label: "Add recognised devices automatically", caption: "When you plug in a device EDGE recognises, it is added to the open experiment at once (you can undo it). Off: EDGE asks first."})),
-    row("Tutorials", h("div", {}, h("button", {class: "btn sm", onclick: async () => {
-      if (!(await ui.confirm({title: "Reset tutorial progress?", message: "Every tutorial shows as not done again. Your experiments are not touched.", ok: "Reset progress"}))) return;
-      try { localStorage.removeItem("edge.tutorials.done"); } catch { /* private mode */ }
-      EDGE.prefs.set("tutorial.last", null); toast("Tutorial progress reset."); if (S.ws === "home") renderHome();
-    }}, "Reset tutorial progress"))),
-    row("Keyboard", h("div", {}, h("button", {class: "btn sm", onclick: () => keyboardDialog()}, icon("command"), "Keyboard shortcuts…"))));
+    row("Tutorials", tutorialsRow),
+    row("Keyboard", h("div", {}, h("button", {class: "btn sm", onclick: () => keyboardDialog()}, icon("command"), "Keyboard shortcuts…"))),
+    row("Features", featuresBlock(() => { drawAssistantRow(); drawTutorialsRow(); }),
+      "Turn parts of EDGE on or off for everyone using this computer account. Changes apply at once."));
   ui.dialog({title: "Preferences", icon: "settings", size: "md", body, buttons: [{label: "Done", value: null, kind: "primary"}]});
 }
 const SHORTCUTS = [
@@ -2838,7 +2938,7 @@ const SHORTCUTS = [
 function keyboardDialog() {
   const kbd = (s) => s.split(" ").flatMap((p, i) => p === "·" || p === "…" ? [h("span", {class: "t-3"}, ` ${p} `)] : [i ? " " : "", h("kbd", {class: "kbd"}, p)]);
   ui.dialog({title: "Keyboard shortcuts", icon: "command", size: "md", buttons: [{label: "Close", value: null}],
-    body: h("table", {class: "grid keys"}, h("tbody", {}, SHORTCUTS.map(([k, v]) => h("tr", {}, h("td", {class: "k"}, kbd(k)), h("td", {}, v))))),
+    body: h("table", {class: "grid keys"}, h("tbody", {}, SHORTCUTS.filter(([, v]) => assistantOn() || !/^Open the assistant/.test(v)).map(([k, v]) => h("tr", {}, h("td", {class: "k"}, kbd(k)), h("td", {}, v))))),
   });
 }
 /* Kept name: showHelp() shows the keyboard shortcuts. */
@@ -2914,12 +3014,13 @@ function paletteSources(q, only) {
   }
   if (doc && (q || only === "add")) {
     const target = S.routine && S.exp.routines[S.routine] ? S.routine : null;
-    if (target) for (const type of Object.keys(S.schema.components)) out.push({group: "Add", icon: "plus", label: `${friendlyName(type)} to “${target}”`, sub: S.mode === "expert" ? type : "", keys: type,
+    if (target) for (const type of Object.keys(S.schema.components)) if (!typeOff(type)) out.push({group: "Add", icon: "plus", label: `${friendlyName(type)} to “${target}”`, sub: S.mode === "expert" ? type : "", keys: type,
       run: () => { if (S.ws !== "build" || S.view !== "screen") EDGE.setView("screen", {routine: target}); if (typeof addComponent === "function") addComponent(type); }});
   }
   if (only !== "add") {
     for (const it of EDGE.palette.items()) {
       if (typeof it.when === "function" && !safe(() => it.when())) continue;
+      if (it.feature && !featureOn(it.feature)) continue;            // a turned-off feature's action (Preferences › Features)
       out.push({group: it.group || "Action", icon: it.icon || "command", label: it.label, shortcut: it.keys || "", run: it.run, keys: it.keywords || ""});
     }
     if (!only) for (const f of S.files || []) if (f.path !== S.path || S.noDoc) out.push({group: "Recent", icon: "file", label: `Open “${f.path.split("/").pop().replace(/\.(ya?ml|json)$/i, "")}”`, sub: f.path, run: () => openExperiment(f.path), minQ: 1});
@@ -2962,7 +3063,7 @@ function openPalette(initial = "", {only = null} = {}) {
       const lim = q ? 8 : g === "Action" ? 8 : g === "Go to" ? 6 : 4;
       shown.push(...by[g].sort((a, b) => b.score - a.score).slice(0, lim));
     }
-    const fb = q && only !== "add" ? safe(() => EDGE.palette.fallback()?.(q)) : null;
+    const fb = q && only !== "add" && assistantOn() ? safe(() => EDGE.palette.fallback()?.(q)) : null;
     if (fb && fb.label) shown.push({group: "", icon: "assistant", label: fb.label, shortcut: `${MOD} I`, run: fb.run, fallback: true});
     active = fb && q.split(/\s+/).length >= 4 ? shown.length - 1 : 0;
     list.replaceChildren();
@@ -3019,9 +3120,9 @@ function registerActions() {
   const A = (id, label, run, extra = {}) => EDGE.palette.register({id: "edge." + id, label, run, group: "Action", ...extra});
   const docOpen = () => !S.noDoc;
   A("new", "New experiment…", () => EDGE.go("home"), {icon: "file"});
-  A("library", "Task library: start from a classic task…", () => openTaskLibrary(), {icon: "book"});
+  A("library", "Task library: start from a classic task…", () => openTaskLibrary(), {icon: "book", feature: "task_library"});
   A("open", "Open an experiment…", () => openDialog(), {icon: "folder", keys: `${MOD} O`});
-  A("import", "Import from PsychoPy, E-Prime, OpenSesame, jsPsych, Inquisit, Presentation, Gorilla, Psychtoolbox or PsyToolkit…", () => chooseImportFiles(), {icon: "import"});
+  A("import", "Import from PsychoPy, E-Prime, OpenSesame, jsPsych, Inquisit, Presentation, Gorilla, Psychtoolbox or PsyToolkit…", () => chooseImportFiles(), {icon: "import", feature: "importers"});
   A("save", "Save", () => save(), {icon: "save", keys: `${MOD} S`, when: docOpen});
   A("savecopy", "Save a copy…", () => save(true), {icon: "save", keys: `${MOD} Shift S`, when: docOpen});
   A("history", "History: saved versions…", () => versionsDialog(), {icon: "history", when: docOpen});
@@ -3561,6 +3662,10 @@ const EDGE = (() => {
       active() { return !!S.proposal; },
     },
     companion,
+    /* features turned on or off (⋯ › Preferences › Features): EDGE.feature("assistant") -> bool; the "features"
+     * event ({on, changed}) says when they change */
+    feature: (id) => featureOn(id),
+    features: () => featureRows(),
     /* command palette */
     palette: {
       register(item) {

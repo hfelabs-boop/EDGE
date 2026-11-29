@@ -16,12 +16,13 @@ const HW_ICON = {serial: "chip", lsl: "eeg", gamepad: "gamepad", audio: "microph
 
 /* ---------------------------------------------------------------- the event loop (long poll) */
 async function hwStart() {
-  if (HW.polling) return;
+  if (HW.polling || !EDGE.feature("plug_and_play")) return;       // turned off (Preferences › Features): no watching
   HW.polling = true;
   while (HW.polling) {
     try {
       const url = HW.since === null ? "/api/hardware/events" : `/api/hardware/events?since=${HW.since}&wait=20`;
       const r = await api(url);
+      if (r.enabled === false) { HW.polling = false; HW.items = []; HW.since = null; break; }
       HW.errors = 0;
       HW.items = r.connected || [];
       HW.portsSeen = r.ports_seen || {};
@@ -87,7 +88,7 @@ async function hwOnEvents(events) {
 
 /* ---------------------------------------------------------------- the experiment's devices: connected now? */
 async function hwRefreshStatus(force = false) {
-  if (!hwDocOpen()) { HW.status = {}; return; }
+  if (!hwDocOpen() || !EDGE.feature("plug_and_play")) { HW.status = {}; return; }
   const devs = (S.exp.devices || []).map((d) => ({id: d.id, type: d.type, options: d.options || {}}));
   const key = JSON.stringify(devs) + "@" + HW.since;
   if (!force && key === HW.statusKey) return;
@@ -302,5 +303,9 @@ function hwRowActions(it) {
 }
 
 EDGE.on("app:ready", () => { if (!HW.polling) hwStart(); });
+EDGE.on("features", () => {          // plug and play turned on or off: start or stop watching, at once
+  if (EDGE.feature("plug_and_play")) { hwStart(); HW.statusKey = ""; hwRefreshStatus(true); }
+  else { hwStop(); HW.since = null; HW.status = {}; for (const k of [...HW.notices.keys()]) hwDismiss(k); if (typeof renderDevices === "function") renderDevices(); }
+});
 EDGE.on("doc:loaded", () => { for (const k of [...HW.notices.keys()]) if (k.startsWith("gone:")) hwDismiss(k); HW.statusKey = ""; hwRefreshStatus(true); });
 EDGE.on("doc:changed", () => { setTimeout(() => hwRefreshStatus(), 0); });

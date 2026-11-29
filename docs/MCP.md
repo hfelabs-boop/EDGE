@@ -72,6 +72,7 @@ If `edge` isn't on the PATH Claude Desktop uses, give the full path to the execu
 | History & files | `undo`, `list_versions`, `restore_version`, `bundle_experiment`, `import_experiment_bundle`, `write_file` |
 | Builder | `open_builder`: starts the visual builder and returns its URL |
 | Help | `search_help`, `read_help`, `list_tutorials`: the documentation and cookbook, so the assistant can look things up instead of guessing |
+| Features | `list_features`: which parts of EDGE are turned on (read-only; changed in ⋯ › Preferences › Features or with `edge features`). Tools of a turned-off feature (task library, surveys, importers, tutorials) answer `{"ok": false, "feature": …}` saying how to turn it on |
 
 **Resources:** `edge://docs/{name}` (any guide), `edge://docs/experiment-format`, `edge://docs/devices`, `edge://docs/data`,
 `edge://templates/{name}`.

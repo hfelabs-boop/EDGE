@@ -10,6 +10,7 @@ edge/
   runtime.py        Session: backend + devices + data + markers + guaranteed cleanup
   clock.py          the master clock
   events.py         markers and the event bus that routes them to every connected device
+  features.py       features that can be turned on and off (assistant off by default; features.json, EDGE_FEATURES)
   components/       stimulus, response, eye-tracking, hardware and logic components (registry + plugins)
   backends/         pyglet (OpenGL window; pyglet_media.py: video, procedural textures, dots, gamma ramp) 
                     headless (virtual clock or real-time), gamepads (pyglet.input)

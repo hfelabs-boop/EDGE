@@ -77,7 +77,8 @@ def main() -> int:
     tmp = Path(tempfile.mkdtemp(prefix="edge-ui-check-"))
     procs: list[subprocess.Popen] = []
     log = open(tmp / "servers.log", "w")
-    env0 = {**os.environ, "PYTHONPATH": str(ROOT)}
+    # the assistant is off by default (edge/features.py); the tutorials and screenshots include it, as a lab would turn it on
+    env0 = {**os.environ, "PYTHONPATH": str(ROOT), "EDGE_FEATURES": os.environ.get("EDGE_FEATURES", "assistant=on")}
 
     def start(args: list[str], env: dict) -> None:
         procs.append(subprocess.Popen(args, cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT))

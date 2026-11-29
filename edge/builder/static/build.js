@@ -57,7 +57,7 @@ const BUILD = {
 };
 
 /* ================================================================== small helpers */
-const buildAssistant = () => (window.Assistant || (typeof Assistant !== "undefined" ? Assistant : null));
+const buildAssistant = () => (!EDGE.feature("assistant") ? null : window.Assistant || (typeof Assistant !== "undefined" ? Assistant : null));
 const isRoutineNode = (n) => typeof n === "string" || (n && typeof n === "object" && n.routine !== undefined);
 const typingIn = (el) => !!el && (["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName) || el.isContentEditable);
 const plural = (n, word, many) => `${n} ${n === 1 ? word : (many || word + "s")}`;
@@ -551,6 +551,7 @@ function renderPalette() {
   const groups = {};
   let hidden = 0, shown = 0;
   for (const [type, d] of Object.entries(S.schema.components)) {
+    if (typeOff(type)) continue;              // its feature is turned off (Preferences › Features)
     const words = `${type} ${friendlyName(type)} ${d.description || ""}`.toLowerCase();
     if (f && !f.split(/\s+/).every((w) => words.includes(w))) continue;
     if (!f && paletteHidden(type)) { hidden++; continue; }
@@ -2628,6 +2629,7 @@ function quickAdd(anchor) {
   const draw = () => {
     const f = input.value.trim().toLowerCase();
     const all = Object.keys(S.schema.components).filter((type) => {
+      if (typeOff(type)) return false;
       const words = `${type} ${friendlyName(type)} ${S.schema.components[type].description || ""}`.toLowerCase();
       return f ? f.split(/\s+/).every((w) => words.includes(w)) : !paletteHidden(type);
     });

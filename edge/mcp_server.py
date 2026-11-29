@@ -236,10 +236,16 @@ def create_server(root: str | Path = ".") -> FastMCP:
         if fn.__doc__ and "{templates}" in fn.__doc__:
             fn.__doc__ = fn.__doc__.replace("{templates}", ", ".join(public_templates()))
 
+        needs = getattr(fn, "_edge_feature", None)      # @feature("…"): refused while that feature is turned off
+
         @functools.wraps(fn)
         def wrapper(*args: Any, **kwargs: Any) -> Any:
             with contextlib.redirect_stdout(sys.stderr):
                 try:
+                    if needs:
+                        from . import features
+                        if not features.enabled(needs):
+                            return features.tool_refusal(needs)
                     return fn(*args, **kwargs)
                 except ExperimentError as e:      # already explained in plain words by the engine
                     rep = getattr(e, "report", None) or {}
@@ -259,6 +265,13 @@ def create_server(root: str | Path = ".") -> FastMCP:
                     return {"ok": False, "error": f"{type(e).__name__}: {e}",
                             "trace": traceback.format_exc(limit=3)}
         return mcp.tool()(wrapper)
+
+    def feature(fid: str) -> Callable[[Callable], Callable]:
+        """Mark a tool as part of a feature that can be turned off (edge/features.py, `edge features`)."""
+        def mark(fn: Callable) -> Callable:
+            fn._edge_feature = fid      # type: ignore[attr-defined]
+            return fn
+        return mark
 
     def edit(path: str, fn: Callable[[ExperimentDoc], Any], label: str) -> dict[str, Any]:
         doc = ExperimentDoc.open(ws.path(path))
@@ -328,6 +341,7 @@ def create_server(root: str | Path = ".") -> FastMCP:
         return {k: v.get("description", v["name"]) for k, v in public_templates().items()}
 
     @tool
+    @feature("task_library")
     def list_library(category: str = "", search: str = "", input: str = "", language: str = "", domain: str = "",
                      theme: str = "") -> dict[str, Any]:
         """The task library: ready-made, tested versions of classic paradigms (Stroop, flanker, go/no-go, n-back,
@@ -347,6 +361,7 @@ def create_server(root: str | Path = ".") -> FastMCP:
                 "categories": [c for c in library.categories() if c["count"]]}
 
     @tool
+    @feature("task_library")
     def create_from_library(task: str, directory: str = ".", name: str = "", theme: str = "") -> dict[str, Any]:
         """Copy a task of the library (see list_library) into a new experiment folder <directory>/<name>/ (name: the
         task's id when left out) with its pictures, sounds, trial lists and a CITATION.md. Never overwrites: an
@@ -647,6 +662,7 @@ def create_server(root: str | Path = ".") -> FastMCP:
                     f"add {type} to {routine}")
 
     @tool
+    @feature("surveys")
     def survey_library() -> dict[str, Any]:
         """Survey building blocks: question types (single, multiple, likert, matrix, slider, rank, constant_sum …),
         named answer scales (agree5, agree7, frequency5 …) and validated questionnaires with scoring
@@ -661,6 +677,7 @@ def create_server(root: str | Path = ".") -> FastMCP:
                                      "text": "I feel good right now.", "show_if": {"consent": "yes"}}}
 
     @tool
+    @feature("surveys")
     def add_survey(path: str, questions: list[dict[str, Any]], routine: str = "questionnaire", title: str = "",
                    intro: str = "", position: str = "end", scores: dict[str, Any] | None = None,
                    language: str = "") -> dict[str, Any]:
@@ -809,6 +826,7 @@ def create_server(root: str | Path = ".") -> FastMCP:
         return edit(path, lambda d: d.add_rule(routine, when, do, repeat, name or None), f"rule in {routine}")
 
     @tool
+    @feature("importers")
     def import_experiment(source: str, out_dir: str = "", platform: str = "", name: str = "") -> dict[str, Any]:
         """Import a PsychoPy (.psyexp), E-Prime (generated .ebs3/.ebs2 script, plus List .txt exports next to it),
         OpenSesame (.osexp/.opensesame), jsPsych (.html/.js), Inquisit (.iqx/.exp), Presentation (.sce with its .pcl),
@@ -1176,10 +1194,21 @@ def create_server(root: str | Path = ".") -> FastMCP:
         return {"topic": topic, "markdown": text[:60000]}
 
     @tool
+    @feature("tutorials")
     def list_tutorials() -> dict[str, Any]:
         """Hands-on tutorials (interactive in the builder: `edge tutorial <id>`). Useful when the user wants to learn."""
         from . import help as hp
-        return {"tutorials": [{k: t.get(k) for k in ("id", "title", "level", "minutes", "learn")} for t in hp.tutorials()]}
+        from .features import available_tutorials
+        return {"tutorials": [{k: t.get(k) for k in ("id", "title", "level", "minutes", "learn")}
+                              for t in available_tutorials(hp.tutorials())]}
+
+    @tool
+    def list_features() -> dict[str, Any]:
+        """Which parts of EDGE are turned on (the assistant, task library, plug and play, experimenter console, eye &
+        signal analyses, importers, surveys, tutorials), and whether each was set by default, by the user or by the
+        lab. Read-only: the user changes them in the builder (⋯ › Preferences › Features) or with `edge features`."""
+        from . import features
+        return {"features": features.all_features()}
 
     @mcp.resource("edge://docs/{name}", mime_type="text/markdown")
     def any_doc(name: str) -> str:

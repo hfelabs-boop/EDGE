@@ -38,6 +38,10 @@ def add_cli(sub: Any) -> None:
 
 
 def cmd_library(a: Any) -> int:
+    from .. import features
+    if not features.enabled("task_library"):
+        print(f"edge library: {features.cli_message('task_library')}", file=sys.stderr)
+        return 2
     if a.action == "show":
         return _show(a)
     if a.action == "new":

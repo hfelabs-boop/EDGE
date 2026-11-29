@@ -47,7 +47,7 @@ import difflib
 import os
 import re
 import shutil
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -318,6 +318,20 @@ def discover(root: str | Path | None = None) -> tuple[list[Task], list[str]]:
     return tasks, problems
 
 
+def _switched(tasks: list[Task], root: str | Path | None) -> list[Task]:
+    """The installed library as the feature switches allow (⋯ › Preferences › Features, ``edge features``): turned
+    off, it refuses; without operational adaptations, those tasks and the links to them are left out. A library in
+    another folder (``root``, tests and authors) is shown as it is."""
+    if root is not None:
+        return tasks
+    from .. import features
+    if not features.enabled("task_library"):
+        raise LibraryError(features.cli_message("task_library"))
+    if features.enabled("defense_adaptations"):
+        return tasks
+    return [replace(t, adaptations=[]) if t.adaptations else t for t in tasks if not t.domain]
+
+
 def list_tasks(category: str | None = None, search: str | None = None, input: str | None = None,
                language: str | None = None, root: str | Path | None = None, domain: str | None = None,
                theme: str | None = None) -> list[Task]:
@@ -325,7 +339,7 @@ def list_tasks(category: str | None = None, search: str | None = None, input: st
     contain every word of ``search``, one input type (``keyboard`` also matches ``keyboard+mouse``), one
     language, one domain (``defense``: the operational adaptations; ``none``: the classic tasks only) or those that
     support one display theme (c2, uav, ew, video)."""
-    tasks, _ = discover(root)
+    tasks = _switched(discover(root)[0], root)
     if domain:
         want = domain.strip().lower()
         if want in ("none", "classic"):
@@ -390,13 +404,19 @@ def category_name(category: str) -> str:
 
 def categories(root: str | Path | None = None) -> list[dict[str, Any]]:
     """[{name, count}] for every category, in the fixed order (empty categories included)."""
-    tasks, _ = discover(root)
+    tasks = _switched(discover(root)[0], root)
     return [{"name": c, "count": sum(t.category == c for t in tasks)} for c in CATEGORIES]
 
 
 def get_task(task_id: str, root: str | Path | None = None) -> Task:
     tasks, problems = discover(root)
     tid = str(task_id).strip().replace("-", "_").lower()
+    if root is None:
+        from .. import features
+        hidden = [t for t in tasks if t.id == tid and t.domain]
+        tasks = _switched(tasks, root)
+        if hidden and not features.enabled("defense_adaptations"):
+            raise LibraryError(features.cli_message("defense_adaptations"))
     for t in tasks:
         if t.id == tid:
             return t

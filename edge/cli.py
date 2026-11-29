@@ -686,8 +686,9 @@ def cmd_tutorial(a: argparse.Namespace) -> int:
     from . import help as hp
 
     if not a.name or a.name == "list":
+        from .features import available_tutorials
         print("Interactive tutorials (they run inside the builder):\n")
-        for t in hp.tutorials():
+        for t in available_tutorials(hp.tutorials()):
             print(f"  {t['id']:22s} {t['title']}  ({t.get('level', '')}, {t.get('minutes', '?')} min)")
         print("\nStart one:  edge tutorial <name>      Read it:  edge tutorial <name> --print")
         return 0
@@ -695,6 +696,11 @@ def cmd_tutorial(a: argparse.Namespace) -> int:
         t = hp.tutorial(a.name)
     except KeyError as e:
         print(f"error: {e.args[0]}", file=sys.stderr)
+        return 2
+    from . import features
+    off = features.tutorial_needs(t)
+    if off:
+        print(f"edge tutorial: this tutorial needs a feature that is turned off. {features.cli_message(off)}", file=sys.stderr)
         return 2
     if a.print:
         print(hp.to_terminal(hp.tutorial_markdown(t)))
@@ -724,6 +730,37 @@ def cmd_docs(a: argparse.Namespace) -> int:
         return 0
     print("updated: " + (", ".join(stale) if stale else "nothing (already up to date)"))
     return 0
+
+
+def cmd_features(a: argparse.Namespace) -> int:
+    """edge features [list | enable <id> | disable <id>]: turn parts of EDGE on or off (edge/features.py)."""
+    from . import features
+    if a.action in ("enable", "disable"):
+        if not a.id:
+            raise CLIError(f"say which feature: edge features {a.action} <id> (see: edge features)")
+        try:
+            row = features.set_feature(a.id.strip().lower().replace("-", "_"), a.action == "enable")
+        except features.FeatureError as e:
+            raise CLIError(str(e)) from None
+        print(f"{row['title']}: {'on' if row['enabled'] else 'off'}  (saved in {features.path()})")
+        return 0
+    rows = features.all_features()
+    if a.json:
+        print(json.dumps({"features": rows, "file": str(features.path())}, indent=1, ensure_ascii=False))
+        return 0
+    width = max(len(r["id"]) for r in rows)
+    src = {"default": "default", "user": "your choice", "lab": f"set by your lab ({features.ENV})"}
+    print("Features (turn one on or off with: edge features enable <id> / edge features disable <id>)\n")
+    for r in rows:
+        print(f"  {r['id']:<{width}}  {'on ' if r['enabled'] else 'off'}  {r['title']}  [{src[r['source']]}]")
+    print(f"\nSaved in {features.path()}. A lab can set them for everyone with {features.ENV}, "
+          "e.g. assistant=off,plug_and_play=on")
+    return 0
+
+
+# commands that belong to a feature that can be turned off (edge features)
+CMD_FEATURES = {"assistant": "assistant", "library": "task_library", "import": "importers", "tutorial": "tutorials",
+                "analyze": "analysis"}
 
 
 def cmd_assistant(a: argparse.Namespace) -> int:
@@ -1084,6 +1121,13 @@ def main(argv: list[str] | None = None) -> int:
     assistant_arguments(asst)
     asst.set_defaults(fn=cmd_assistant)
 
+    ft = sub.add_parser("features", help="turn parts of EDGE on or off (the assistant is off until you turn it on)")
+    ft.add_argument("action", nargs="?", default="list", choices=["list", "enable", "disable"],
+                    help="list (default), enable or disable")
+    ft.add_argument("id", nargs="?", help="the feature, e.g. assistant, task_library, plug_and_play")
+    ft.add_argument("--json", action="store_true", help="machine-readable output")
+    ft.set_defaults(fn=cmd_features)
+
     m = sub.add_parser("mcp", help="run the MCP server (natural-language control from Claude / VS Code)")
     m.add_argument("directory", nargs="?", default=None, help="workspace folder (the same as --root)")
     m.add_argument("--root", default=".", help="workspace folder the server may read and write")
@@ -1102,6 +1146,11 @@ def main(argv: list[str] | None = None) -> int:
     from .diagnostics import ExperimentError
     from .export import ExportError
     from .storage import ConflictError, DocumentError
+    if a.cmd in CMD_FEATURES:            # turned off (edge features): nothing of it runs
+        from . import features
+        if not features.enabled(CMD_FEATURES[a.cmd]):
+            print(f"edge {a.cmd}: {features.cli_message(CMD_FEATURES[a.cmd])}", file=sys.stderr)
+            return 2
     try:
         return a.fn(a)
     except (DocumentError, ConflictError, ExportError, CLIError) as e:

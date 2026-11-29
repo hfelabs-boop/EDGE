@@ -142,7 +142,8 @@ def search(query: str, limit: int = 8) -> list[dict[str, Any]]:
             snippet = _snippet(s.text, words)
             results.append({"topic": s.topic, "section": s.title, "anchor": s.anchor, "score": round(score, 1),
                             "snippet": snippet})
-    for tut in tutorials():
+    from .features import available_tutorials     # turned-off tutorials (and the assistant one, without it) are not found
+    for tut in available_tutorials(tutorials()):
         text = (tut["title"] + " " + tut.get("description", "") + " " +
                 " ".join(st.get("title", "") + " " + st.get("body", "") for st in tut["steps"])).lower()
         score = sum(3 for w in words if w in tut["title"].lower()) + sum(min(text.count(w), 4) * 0.8 for w in words)

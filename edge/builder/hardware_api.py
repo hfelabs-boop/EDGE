@@ -8,6 +8,8 @@
                                           Cedrus; the only time EDGE writes to a port it wasn't told to use)
 
 The watcher (edge/hotplug.py) runs while a builder page asks for events, and stops a minute after the last one.
+With plug and play turned off (⋯ › Preferences › Features, edge/features.py) the watcher never starts: ``events`` and
+``status`` answer ``{"enabled": false}``, and Find devices / Identify take one look when asked (like ``edge scan``).
 """
 
 from __future__ import annotations
@@ -30,6 +32,17 @@ def watcher(app: Any):
         return w
 
 
+def look(app: Any):
+    """The running watcher; with plug and play turned off, one look on this request's thread (no watcher)."""
+    from .. import features
+    if features.enabled("plug_and_play"):
+        return watcher(app)
+    from ..hotplug import Watcher
+    w = Watcher()
+    w.poll()
+    return w
+
+
 def _num(query: dict[str, str], key: str, default: float, lo: float, hi: float) -> float:
     from .server import BadRequest
     v = query.get(key)
@@ -47,6 +60,9 @@ def _num(query: dict[str, str], key: str, default: float, lo: float, hi: float) 
 def handle(app: Any, method: str, path: str, query: dict[str, str], body: Any) -> tuple[dict[str, Any], int]:
     from .server import BadRequest
     from .. import hotplug
+    from .. import features
+    if path in ("/api/hardware/events", "/api/hardware/status") and not features.enabled("plug_and_play"):
+        return {"enabled": False, "seq": 0, "events": [], "connected": [], "status": {}}, 200
     if method == "GET" and path == "/api/hardware/events":
         w = watcher(app)
         if query.get("since") in (None, ""):
@@ -56,7 +72,7 @@ def handle(app: Any, method: str, path: str, query: dict[str, str], body: Any) -
         since = int(_num(query, "since", 0, 0, 1e12))
         return w.wait(since, timeout=_num(query, "wait", 20.0, 0.0, 25.0)), 200
     if method == "GET" and path == "/api/hardware/now":
-        w = watcher(app)
+        w = look(app)
         w.ready.wait(5.0)
         r = w.wait(w.seq, timeout=0)
         return {"seq": r["seq"], "connected": r["connected"], "ports_seen": r["ports_seen"], "fake": bool(hotplug.fake_items() is not None)}, 200
@@ -69,7 +85,7 @@ def handle(app: Any, method: str, path: str, query: dict[str, str], body: Any) -
     if method == "POST" and path == "/api/hardware/identify":
         if not isinstance(body, dict) or not isinstance(body.get("id"), str):
             raise BadRequest("the request needs 'id'")
-        w = watcher(app)
+        w = look(app)
         it = w.current.get(body["id"])
         if not it:
             raise BadRequest("that device is not connected now")

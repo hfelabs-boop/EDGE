@@ -81,7 +81,8 @@ adjusted or left out (example stimuli, stand-in pictures, sound files you still 
 
 The **assistant** builds and changes experiments from a description in your own words, with the files you
 already have (a trial list in Excel or CSV, pictures, a consent page). It is optional: everything else in EDGE
-works without it. Set it up once, in **Assistant settings** (click **Assistant** at the top right, then **⋯** ›
+works without it, and it is **off** until you turn it on: **⋯** (top right) › **Preferences** › **Features** ›
+*Experiment assistant (AI)*, or `edge features enable assistant` in a terminal. Then set it up once, in **Assistant settings** (click **Assistant** at the top right, then **⋯** ›
 **Assistant settings**, or **Set up the assistant** on Home). Choose where it runs:
 
 | | what you need | |

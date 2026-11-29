@@ -207,23 +207,27 @@ def primer_signature() -> str:
     return hashlib.sha256(data.encode()).hexdigest()
 
 
+LIBRARY_LINE = "- For a classic paradigm (Stroop, flanker, n-back …) suggest starting from Home › Task library: tested, cited tasks.\n"
+
+
 def build_primer(level: Literal["full", "compact"] = "full", *,
                  tool_mode: Literal["native", "json"] = "native") -> str:
-    return _build(level, tool_mode, primer_signature())
+    from .. import features          # a turned-off task library or survey library is not suggested
+    return _build(level, tool_mode, primer_signature(), features.enabled("task_library"), features.enabled("surveys"))
 
 
 @lru_cache(maxsize=8)
-def _build(level: str, tool_mode: str, signature: str) -> str:
+def _build(level: str, tool_mode: str, signature: str, library: bool = True, surveys: bool = True) -> str:
     from ..model import LOOP_ORDERS, RULE_ACTIONS, SCHEDULE_KEYS
     full = level == "full"
     sched = ", ".join(sorted(k for k in SCHEDULE_KEYS if k not in ("id", "type")))
     fmt = FORMAT.replace("@SCHEDULE@", sched).replace("@ORDERS@", " | ".join(LOOP_ORDERS)) \
         .replace("@ACTIONS@", ", ".join(sorted(RULE_ACTIONS)))
-    parts = [ROLE, fmt,
+    parts = [ROLE if library else ROLE.replace(LIBRARY_LINE, ""), fmt,
              "Item types (components)\n" + component_catalogue(full),
              "Device types\n" + device_catalogue(full),
              "Operations for apply_operations\n" + ops_reference()]
-    if full:
+    if full and surveys:
         parts.append("Questionnaires in the survey library (add_survey with {\"instrument\": id})\n" + survey_lines())
         parts.append(EXAMPLE)
     if tool_mode == "json":

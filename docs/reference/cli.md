@@ -435,6 +435,20 @@ edge assistant [-h] {setup,config,test,models,ask} ...
 |---|---|
 | `action` | setup, config, test, models or ask (edge assistant <action> -h for its options) |
 
+## edge features
+
+turn parts of EDGE on or off (the assistant is off until you turn it on)
+
+```
+edge features [-h] [--json] [{list,enable,disable}] [id]
+```
+
+| argument | description |
+|---|---|
+| `action` | list (default), enable or disable |
+| `id` | the feature, e.g. assistant, task_library, plug_and_play |
+| `--json` | machine-readable output |
+
 ## edge mcp
 
 run the MCP server (natural-language control from Claude / VS Code)

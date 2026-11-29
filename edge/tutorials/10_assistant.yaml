@@ -1,5 +1,6 @@
 id: assistant_basics
 order: 10
+requires: assistant          # shown only while the assistant is turned on (edge/features.py)
 title: Build with the assistant
 level: beginner
 minutes: 6
