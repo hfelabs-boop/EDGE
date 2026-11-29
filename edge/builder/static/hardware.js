@@ -1,5 +1,5 @@
 /* hardware.js: plug and play in the builder. Owner: plug and play.
- * The server watches the USB/serial ports, LSL streams, gamepads, microphones, monitors and eye trackers
+ * The server watches the USB/serial ports, LSL streams, gamepads, microphones, monitors, eye trackers and cameras
  * (edge/hotplug.py, identified with edge/hardware_db.py) and this page long-polls /api/hardware/events for
  * "connected" / "disconnected" events. A recognised device gets a notice: "Cedrus RB-840 response pad connected —
  * Add to this experiment" (or "Add as …" choices when it could be several things). Adding it creates the device
@@ -12,7 +12,7 @@
 
 const HW = {since: null, items: [], status: {}, polling: false, seq: 0, errors: 0, notices: new Map(), statusKey: "", statusBusy: false};
 const HW_ICON = {serial: "chip", lsl: "eeg", gamepad: "gamepad", audio: "microphone", monitor: "screen", tobii: "eyetracker",
-  gazepoint: "eyetracker", labjack: "trigger", parallel: "trigger"};
+  gazepoint: "eyetracker", labjack: "trigger", parallel: "trigger", camera: "camera"};
 
 /* ---------------------------------------------------------------- the event loop (long poll) */
 async function hwStart() {

@@ -23,7 +23,7 @@ const DEVICE_ICON = {
   gtec: "eeg", lsl_inlet: "eeg", sim_eeg: "eeg", mindware: "eeg", sim_physio: "eeg",
   trigger_adapter: "trigger", parallel_port: "trigger", ttl_serial: "trigger", ttl_loopback: "trigger", labjack: "trigger",
   serial_inputs: "buttonbox", parallel_inputs: "buttonbox", sim_inputs: "buttonbox", voice_key: "microphone",
-  lsl_markers: "marker", udp_messages: "marker",
+  lsl_markers: "marker", udp_messages: "marker", camera: "camera", sim_camera: "camera",
 };
 const BUILD_CAT = {stimulus: "show", response: "respond", eyetracking: "eye", hardware: "hw", logic: "logic"};
 const BUILD_GROUPS = [["Show", "stimulus"], ["Respond", "response"], ["Eye tracking", "eyetracking"], ["Hardware", "hardware"], ["Logic", "logic"]];
@@ -747,7 +747,7 @@ const DEVICE_LABEL = {
   voice_key: "Voice key", ttl_serial: "USB trigger box", parallel_port: "Parallel-port triggers", lsl_markers: "LSL marker stream",
   udp_messages: "Messages from another program", sim_eyetracker: "Simulated eye tracker", sim_eeg: "Simulated EEG",
   sim_physio: "Simulated physiology", sim_inputs: "Simulated inputs", mouse_gaze: "Mouse as an eye tracker", ttl_loopback: "Virtual trigger output",
-  trigger_adapter: "Trigger output",
+  trigger_adapter: "Trigger output", camera: "Camera (video)", sim_camera: "Simulated camera",
 };
 function deviceLabel(d) {
   if (d.type === "trigger_adapter") {
@@ -801,16 +801,16 @@ async function scanHardware(el, {quiet = false} = {}) {
   }
   const b = $("#btn-scan");
   b?.setAttribute("aria-busy", "true");
-  if (!quiet) el.replaceChildren(h("div", {class: "scan-wait"}, h("span", {class: "spin"}), "Looking at the USB and serial ports, LSL streams, eye trackers, gamepads, microphones and monitors…"));
+  if (!quiet) el.replaceChildren(h("div", {class: "scan-wait"}, h("span", {class: "spin"}), "Looking at the USB and serial ports, LSL streams, eye trackers, gamepads, microphones, cameras and monitors…"));
   const names = {serial: "USB / serial", lsl: "LSL stream", tobii: "Tobii", gazepoint: "Gazepoint", gamepad: "Gamepad", audio: "Microphone",
-    monitor: "Monitor", labjack: "LabJack", parallel: "Parallel port"};
+    monitor: "Monitor", labjack: "LabJack", parallel: "Parallel port", camera: "Camera"};
   try {
     // plug and play (edge/hotplug.py): everything connected now, each identified with what it probably is
     const r = await api("/api/hardware/now");
     if (typeof hwRefreshStatus === "function") await hwRefreshStatus(true);
     const found = (r.connected || []).filter((it) => !(it.kind === "monitor" && +it.index === 0 && (r.connected || []).filter((x) => x.kind === "monitor").length === 1));
     const out = [h("div", {class: "t-overline pal-cat", id: "scan-found", tabindex: "-1"}, found.length ? `Connected now (${found.length})` : "Nothing found")];
-    if (!found.length) out.push(h("p", {class: "dev-none"}, "Looked at the USB and serial ports, LSL streams, Tobii and Gazepoint eye trackers, gamepads, microphones and monitors. Check that the device is on and connected: EDGE notices it within a few seconds."));
+    if (!found.length) out.push(h("p", {class: "dev-none"}, "Looked at the USB and serial ports, LSL streams, Tobii and Gazepoint eye trackers, gamepads, microphones, cameras and monitors. Check that the device is on and connected: EDGE notices it within a few seconds."));
     for (const it of found) {
       const ident = it.identified || {};
       const label = `${ident.certainty === "probably" ? "Probably " : ""}${ident.name || it.name || it.port || names[it.kind] || it.kind}`;

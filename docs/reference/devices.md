@@ -3,6 +3,31 @@
 Generated from the code by `edge docs build`. For setup, wiring and how
 synchronization works, see [Devices and synchronization](../DEVICES.md).
 
+## camera
+
+Video camera filmed in sync. A webcam, USB or network camera: video/<id>.mp4 with every frame's time on EDGE's clock.
+
+Capabilities: markers, stream, video
+
+Records: `streams/<id>.camera.csv`: one row per video frame (30 frames/s) with its time on the master clock; the video itself is in video/ (2 channels, 30 Hz)
+
+Also: films the participant: video of participants is personal data: store it like other identifiable data, get consent for filming, and never send it in a support bundle.
+
+| option | type | default | description |
+|---|---|---|---|
+| `device` | str | `0` | camera number (0 = the first), its name, or a network camera's rtsp:// or http:// address |
+| `width` | int | `640` | picture width (pixels) |
+| `height` | int | `480` | picture height (pixels) |
+| `fps` | float | `30.0` | frames per second to ask the camera for |
+| `codec` | choice: auto / h264 / mjpeg | `auto` | auto: H.264 in MP4 where available, else MJPEG in AVI |
+| `screens` | list |  | record only while these screens show (empty: the whole session) |
+| `mirror` | bool | `False` | flip the picture left to right, like a mirror |
+| `preview` | bool | `True` | show a small picture on the Run page every 2 s |
+| `marker_overlay` | bool | `False` | write each marker's label in a corner of the video, with a white square on its first frame, to check the sync by eye |
+| `backend` | choice: auto / opencv / ffmpeg | `auto` | how to read the camera: OpenCV or the FFmpeg program (auto: OpenCV when installed) |
+| `latency` | float | `0.0` | the camera's delay from picture to computer, subtracted from frame times (s) |
+| `connect_timeout` | float | `10.0` | seconds to wait for the first picture |
+
 ## gazepoint
 
 Gazepoint GP3 / GP3 HD eye trackers via the Open Gaze API (TCP, no SDK needed).
@@ -182,6 +207,31 @@ Also: its inputs can be responses (Button box / external input component).
 | `inputs` | dict |  | names for lines/buttons/keys, e.g. {1: left, 2: right, 5: trigger}; unnamed ones keep their number |
 | `light_inputs` | list | `['light']` | inputs that are light sensors on the screen: the report measures display latency with them |
 | `record_releases` | bool | `True` | also record when a button is released / a line goes low |
+
+## sim_camera
+
+Simulated camera for Test runs (synthetic pictures with the frame time burned in).
+
+Capabilities: markers, stream, video
+
+Records: `streams/<id>.camera.csv`: one row per video frame (30 frames/s) with its time on the master clock; the video itself is in video/ (2 channels, 30 Hz)
+
+Also: films the participant: video of participants is personal data: store it like other identifiable data, get consent for filming, and never send it in a support bundle.
+
+| option | type | default | description |
+|---|---|---|---|
+| `device` | str | `0` | camera number (0 = the first), its name, or a network camera's rtsp:// or http:// address |
+| `width` | int | `640` | picture width (pixels) |
+| `height` | int | `480` | picture height (pixels) |
+| `fps` | float | `30.0` | frames per second to ask the camera for |
+| `codec` | choice: auto / h264 / mjpeg | `auto` | auto: H.264 in MP4 where available, else MJPEG in AVI |
+| `screens` | list |  | record only while these screens show (empty: the whole session) |
+| `mirror` | bool | `False` | flip the picture left to right, like a mirror |
+| `preview` | bool | `True` | show a small picture on the Run page every 2 s |
+| `marker_overlay` | bool | `False` | write each marker's label in a corner of the video, with a white square on its first frame, to check the sync by eye |
+| `backend` | choice: auto / opencv / ffmpeg | `auto` | how to read the camera: OpenCV or the FFmpeg program (auto: OpenCV when installed) |
+| `latency` | float | `0.0` | the camera's delay from picture to computer, subtracted from frame times (s) |
+| `connect_timeout` | float | `10.0` | seconds to wait for the first picture |
 
 ## sim_eeg
 

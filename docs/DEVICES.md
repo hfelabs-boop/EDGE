@@ -235,6 +235,103 @@ presses and stick movements.
 event mapping are tested; recording from a real microphone (sounddevice) and real gamepads in the
 experiment window are untested on hardware.*
 
+### Cameras
+Film the participant's face, hands or behaviour, or a scene, in sync with the experiment: a built-in or USB webcam,
+a USB capture device (an HDMI grabber for a camcorder), or a network (IP) camera.
+
+```yaml
+devices:
+  - id: face
+    type: camera
+    options:
+      device: 0                # 0 = the first camera; or its name ("Logitech C920"), /dev/video2,
+                               # or a network camera: rtsp://user:password@192.168.1.20:554/stream1
+      width: 1280
+      height: 720
+      fps: 30
+      codec: auto              # auto: H.264 in .mp4 where available, else MJPEG in .avi; or h264 / mjpeg
+      screens: [trial]         # film only while these screens show (leave out: the whole session)
+      mirror: false            # flip left-right, like a mirror
+      preview: true            # a small picture on the Run page every 2 s
+      marker_overlay: false    # each marker's label in a corner of the video + a white square on its first frame
+      latency: 0.0             # the camera's own delay (s), subtracted from the frame times (see below)
+```
+
+In the builder: **Add device › Camera (video)**, or plug the camera in and press **Add as camera** when EDGE
+notices it (plug and play lists cameras without switching them on). **Test this device** opens the camera for 3 s
+and shows a snapshot (saved as `data/device_tests/<id>_snapshot.png`), the picture size, the measured frames per
+second and dropped frames; `edge test-device study.yaml face` does the same in a terminal.
+
+**What it records** (details in [DATA.md](DATA.md#camera-recordings-video)): `video/<id>.mp4` (or `.avi`),
+`video/<id>.frames.csv` with every frame's time on EDGE's master clock (the clock of trials and markers),
+`video/<id>.markers.csv` with every event marker and the frame it falls on, and at the end `video/manifest.csv` and
+`video/trial_frames.csv`, which says which frames belong to which screen of which trial, so you can find a trial
+in the video. session.json says that video was recorded and, per camera, the frames recorded, the frame rate
+measured against the one asked for, and the dropped frames; the session report has a **Cameras** section and warns
+when a camera recorded much slower than asked or dropped more than 1 % of its frames.
+
+**Installing.** EDGE reads cameras with OpenCV (`pip install edge-experiments[camera]`) or, without it, with the
+FFmpeg program; writing H.264 video also uses FFmpeg (or OpenCV). One of them is needed for a real camera:
+
+| | OpenCV | FFmpeg |
+|---|---|---|
+| Windows | `pip install edge-experiments[camera]` | a build from ffmpeg.org (gyan.dev or BtbN), its `bin` folder on PATH; cameras by name (DirectShow) |
+| macOS | `pip install edge-experiments[camera]` | `brew install ffmpeg`; cameras by number (AVFoundation). Allow camera access for the Terminal / Python in System Settings › Privacy & Security › Camera |
+| Linux | `pip install edge-experiments[camera]` | `sudo apt install ffmpeg`; cameras as /dev/video0, /dev/video2 … (v4l2). Your user needs to be in the `video` group |
+
+`backend: opencv` or `backend: ffmpeg` picks one (default `auto`: OpenCV when installed). `EDGE_FFMPEG` points EDGE
+to an ffmpeg that isn't on the PATH. Capture runs in its own thread (FFmpeg in its own process) and the video is
+encoded in another thread, so the experiment's screen refreshes never wait for the camera. If the encoder can't
+keep up, frames are dropped (counted, and said in the session's errors): choose a smaller size or frame rate.
+
+**Network cameras.** Most IP cameras give an RTSP address; the manual or the camera's web page says which, for
+example `rtsp://user:password@192.168.1.20:554/stream1` (many brands), `rtsp://…/Streaming/Channels/101`
+(Hikvision), `rtsp://…/cam/realmonitor?channel=1&subtype=0` (Dahua), `rtsp://…/axis-media/media.amp` (Axis). An
+MJPEG-over-HTTP address (`http://…/video.mjpg`) works too. RTSP is read over TCP. Passwords never appear in
+session.json or the logs (shown as `•••`). Test it in VLC (Open Network Stream) first.
+
+**Busy or missing.** When a camera can't be used the session doesn't start (a camera is `required` unless you set
+`required: false`) and says why: *busy* (another program — a video call, the browser, the camera app — has it:
+close that), *can't find camera 2* (with the list of the cameras this computer has), a network camera that
+doesn't answer, or the operating system not allowing camera access.
+
+**Sync accuracy and its limits.** A frame's `master_time` is the moment EDGE received it, minus `latency`. What it
+doesn't include is the time between the exposure and the moment the frame reaches the computer: for USB webcams
+typically 30–150 ms, fairly constant for a given camera, size and frame rate; for network cameras 100 ms to over
+a second, and less constant. The exposure itself lasts up to one frame (33 ms at 30 frames/s). So:
+
+* events in the video are placed to about one frame plus the camera's (unknown) delay;
+* to measure the delay, turn on `marker_overlay`, film the screen with a flashing patch (`edge timing-test` makes
+  one), and compare the frame where the patch lights up with the frame of its marker (`video/<id>.markers.csv`);
+  put the difference in `latency`;
+* the video file plays at its nominal frame rate. If the camera delivered fewer frames (a dark room makes many
+  webcams halve their rate), the player's clock drifts from real time: use the times in `frames.csv`, or
+  `trial_frames.csv`, never the player's clock, to find an event;
+* a camera timestamp (`camera_time`) is kept when the backend gives one (OpenCV with some cameras); EDGE doesn't
+  use it for alignment.
+
+**File sizes (roughly, H.264).** 640 × 480 at 30 frames/s: 2–6 MB per minute; 1280 × 720: 5–15 MB per minute;
+1920 × 1080: 10–30 MB per minute (more with a noisy, dark or moving picture). MJPEG is 5–10 times larger. Without
+FFmpeg and OpenCV the simulated camera writes PNG frames in an AVI (lossless, large; plays in VLC).
+
+**Privacy.** Video of participants is personal data. The Run page says before every session that video will be
+recorded, session.json says it was (`video`), validation notes it when the experiment has no consent screen (add
+**Surveys › Informed consent**), and support bundles never include video (nor camera snapshots). Store the
+`video/` folders like other identifiable data and delete them when your ethics approval says so. A lab that never
+films can turn cameras off (⋯ › Preferences › Features, or `EDGE_FEATURES=cameras=off`): then a camera device
+refuses to start.
+
+**Without a camera.** Test runs use `sim_camera`: synthetic pictures (a moving bar and a bouncing square, with the
+frame time burned in) at the frame rate you asked for, on the session's clock, at most 320 × 240 so test runs stay
+quick. In **Try it** nothing is filmed unless you press **Use my camera** in the Try-it bar: then the browser films
+with this computer's camera (WebM) and the file is kept as `video/<id>.webm` in that try's data, with
+`<id>.tryit.json`. Its timing is approximate and frames have no times, and the `screens` option isn't applied:
+Try it is for checking the experiment, not for collecting data.
+
+*Status: the simulated camera, the frame timing, dropped-frame counting, the files, the export tables, the FFmpeg
+backend (with FFmpeg's test picture) and the Try-it upload are tested; OpenCV and real webcams / IP cameras are
+untested on hardware.*
+
 ### Closed loop
 Let another program steer a running experiment: a classifier reading EEG, a motion tracker, a robot,
 a script on another computer. It sends UDP packets (JSON objects, or plain text) to the
@@ -380,7 +477,7 @@ computer (option `impedance_stream: auto`, or the stream's name; off by default)
 Thresholds can be changed per device with the option `quality: {noisy_warn_uv: 80, line_bad_uv: 20, …}` (names in
 `edge.quality.THRESHOLDS`). A driver can override `impedance()` / `impedance_note()`, or `quality()` itself.
 
-### Simulators — `sim_eyetracker`, `sim_eeg`, `sim_physio`, `mouse_gaze`, `ttl_loopback`, `sim_inputs`
+### Simulators — `sim_eyetracker`, `sim_eeg`, `sim_physio`, `mouse_gaze`, `ttl_loopback`, `sim_inputs`, `sim_camera`
 Each simulator runs on its own clock with configurable offset, drift (ppm) and transport jitter,
 so dry runs exercise the full sync pipeline. `sim_eeg` can have bad channels on purpose
 to show the signal-quality display: `faults: {C4: line_noise, P4: flat, Oz: noisy}` (clean by default). `mouse_gaze` lets you build gaze-contingent tasks at

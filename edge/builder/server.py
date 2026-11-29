@@ -31,6 +31,7 @@ BLOCKED_UPLOAD_SUFFIXES = {".py", ".pyw", ".pyc", ".pth", ".sh", ".bat", ".cmd",
                            ".dylib", ".vbs", ".scr", ".desktop", ".command", ".app", ".lnk"}
 ACTIVE_CONTENT = {"text/html", "image/svg+xml", "application/xhtml+xml", "text/xml", "application/xml"}
 MAX_JSON_BODY = 50 * 1024 * 1024
+VIDEO_UPLOAD_LIMIT = 500 * 1024 * 1024     # a Try-it camera recording (WebM from the browser)
 AUDIO_UPLOAD_LIMIT = 100 * 1024 * 1024     # a Try-it recording (10 min of 44.1 kHz stereo is 106 MB; screens are shorter)
 
 
@@ -756,6 +757,11 @@ class BuilderApp:
                     mon[ev["type"]] = ev
                 elif ev.get("type") in ("paused", "resumed"):
                     mon["paused"] = ev if ev["type"] == "paused" else None
+                elif ev.get("type") == "camera":       # a camera's small preview (edge/devices/camera.py)
+                    import base64
+                    state.setdefault("camera_png", {})[str(ev.get("device"))] = base64.b64decode(ev.get("png") or "")
+                    mon.setdefault("camera", {})[str(ev.get("device"))] = {
+                        k: ev.get(k) for k in ("w", "h", "fps_measured", "frames", "dropped")}
                 elif ev.get("type") == "mirror":
                     import base64
                     state["mirror_png"] = base64.b64decode(ev.get("png") or "")
@@ -873,8 +879,8 @@ POST_FIELDS: dict[str, dict[str, tuple[type | tuple[type, ...], bool]]] = {
 QUERY_FIELDS = {"/api/experiment": ["path"], "/api/analysis_info": ["path"], "/api/restore": ["path"], "/api/upload": ["path"],
                 "/api/assistant/attach": ["exp", "name"], "/api/assistant/preview": ["exp", "file"],
                 "/api/assistant/job": ["id"], "/api/assistant/conversation": ["id"],
-                "/api/assistant/models": ["provider"], "/api/assistant/code": ["exp"]}
-RAW_BODY = {"/api/upload", "/api/assistant/attach", "/api/play/audio"}      # the body is a file, not JSON
+                "/api/assistant/models": ["provider"], "/api/assistant/code": ["exp"], "/api/play/video": ["device"]}
+RAW_BODY = {"/api/upload", "/api/assistant/attach", "/api/play/audio", "/api/play/video"}      # the body is a file, not JSON
 
 
 def _add_studyday_fields() -> None:
@@ -1182,6 +1188,12 @@ def make_handler(app: BuilderApp):
                     return self._json(scan_all(timeout=float(q.get("timeout", 1.5))))
                 if u.path == "/api/run_status":
                     return self._json(app.run_status(q["id"]))
+                if u.path == "/api/run_camera":      # a camera's latest small preview of a running session (PNG)
+                    st = app.runs.get(q["id"])
+                    png = ((st or {}).get("camera_png") or {}).get(q["device"])
+                    if not png:
+                        return self._json({"error": "no picture from that camera yet"}, 404)
+                    return self._send(200, png, "image/png")
                 if u.path == "/api/next_participant":
                     return self._json(app.next_participant(q["path"]))
                 if u.path == "/api/play/frame":
@@ -1243,6 +1255,10 @@ def make_handler(app: BuilderApp):
                     # a microphone item's recording from Try it: saved only under a name that item asked for, into
                     # that Try it's own session folder (edge/play.py BrowserBackend.save_audio), never a path from here
                     return self._json(app.play.audio(q["file"], self._raw(AUDIO_UPLOAD_LIMIT)))
+                if u.path == "/api/play/video":
+                    # the browser's camera recording from Try it (opt-in): saved only for a camera device of the
+                    # running Try it, as video/<device>.webm in its session folder (edge/play.py save_video)
+                    return self._json(app.play.video(q["device"], self._raw(VIDEO_UPLOAD_LIMIT)))
                 body = self._body_cached()
                 if u.path == "/api/features":
                     from .. import features

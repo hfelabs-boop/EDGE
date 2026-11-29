@@ -1,7 +1,7 @@
 """What a connected piece of hardware probably is, and how to add it to an experiment.
 
 Plug and play (``edge.hotplug``) sees *items*: a USB serial port with its vendor and product id, an LSL stream with
-its name and type, a gamepad, a microphone, a monitor, an eye tracker. This module looks each item up in a small,
+its name and type, a gamepad, a microphone, a monitor, an eye tracker, a camera. This module looks each item up in a small,
 data-driven knowledge base and answers
 
 * ``name``: what it is, in words ("Cedrus RB-840 response pad"),
@@ -216,6 +216,11 @@ BUILTIN: list[dict[str, Any]] = [
                 {"key": "voice_key", "label": "Voice key (speech onset times only)",
                  "device": {"type": "voice_key", "id": "voicekey", "options": {"device": "{name}"}},
                  "item": _resp("Voice key", inputs=["voice"])}]},
+    {"id": "camera", "kind": "camera", "name": "Camera “{name}”", "certainty": SURE, "match": {},
+     "offers": [{"key": "camera", "label": "Camera (video)",
+                 "summary": "films the participant in sync with the experiment: a video file with every frame's time "
+                            "(video is personal data: ask for consent)",
+                 "device": {"type": "camera", "id": "camera", "options": {"device": "{device}"}}}]},
     {"id": "monitor", "kind": "monitor", "name": "Monitor {number} ({width} × {height}{rate_text})", "certainty": SURE,
      "match": {},
      "offers": [{"key": "participant_monitor", "label": "Show the experiment on this monitor",

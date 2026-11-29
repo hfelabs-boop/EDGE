@@ -575,6 +575,13 @@ def cmd_export(a: argparse.Namespace) -> int:
         out = Path(a.out) if a.out else p / "exports"
         f, n = write_manifest(roots, out / "audio_manifest.csv", absolute=True)
         print(f"{f}  ({n} recording{'' if n == 1 else 's'} to transcribe)")
+    if getattr(a, "video_manifest", False):
+        from .camera import write_video_tables
+        from .export import find_sessions
+        roots = [p] if (p / "session.json").exists() else find_sessions(p, a.include_dry_runs)
+        out = Path(a.out) if a.out else p / "exports"
+        made = write_video_tables(roots, out, prefix="video_", absolute=True)
+        print("\n".join(str(f) for f in made) if made else "no camera recordings in these sessions")
     return 0
 
 
@@ -1064,6 +1071,9 @@ def main(argv: list[str] | None = None) -> int:
     ex.add_argument("--include-dry-runs", action="store_true", help="also include dry-run sessions")
     ex.add_argument("--audio-manifest", action="store_true",
                     help="also list every voice recording (microphone items) in audio_manifest.csv, for transcription")
+    ex.add_argument("--video-manifest", action="store_true",
+                    help="also list every camera video in video_manifest.csv, and which frames belong to which trial "
+                         "in video_trial_frames.csv")
     ex.set_defaults(fn=cmd_export)
 
     from .analysis.cli import add_parser as add_analyze     # edge analyze epochs|fixations|aoi

@@ -95,6 +95,8 @@ def make_bundle(path: str | Path, out: str | Path | None = None, include_data: b
     scrub_keys = _key_redactor()
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         def put(arc: str, data: str | bytes) -> None:
+            if is_video(arc):          # video of participants is personal data: never in a support bundle
+                return
             if secrets:      # the session folder is named after the participant; never let it out
                 text = data.decode("utf-8", errors="replace") if isinstance(data, bytes) else data
                 for sec in sorted(secrets, key=len, reverse=True):
@@ -184,9 +186,19 @@ def make_bundle(path: str | Path, out: str | Path | None = None, include_data: b
                     w.writerows(rows)
                     put("session/trials_wide.csv", buf.getvalue())
         put("README.txt", f"EDGE support bundle made {stamp}\n\n" + "\n".join(f"  {c}" for c in contents) +
-            "\n\nParticipant information has been replaced by <removed>. "
+            "\n\nParticipant information has been replaced by <removed>. Video recordings (cameras) are never "
+            "included. "
             + ("Trial data is included without participant columns." if include_data else "No trial data is included."))
     return {"bundle": str(out), "contents": contents, "session": str(session) if session else None}
+
+
+VIDEO_SUFFIXES = (".mp4", ".avi", ".webm", ".mkv", ".mov", ".m4v", ".png", ".jpg", ".jpeg")
+
+
+def is_video(arc: str) -> bool:
+    """A camera recording, a frame of one or a camera snapshot: never in a support bundle."""
+    a = arc.replace("\\", "/").lower()
+    return a.endswith(VIDEO_SUFFIXES) or "/video/" in f"/{a}" or "device_tests/" in a
 
 
 def _key_redactor() -> Any:

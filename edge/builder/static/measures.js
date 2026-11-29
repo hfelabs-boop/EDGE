@@ -481,6 +481,11 @@ async function recordingSummary() {
     : h("span", {class: "warn-txt"}, "none declared. You can still run, but say what you measure to get live values, measures.csv and checks.")));
   box.append(h("p", {}, h("b", {}, "Recorded: "), `${cols} response and timing columns`, p.loops.length ? `, the trial lists ${p.loops.map((l) => `“${l.loop}”`).join(", ")}` : "",
     streams.length ? `, the streams ${streams.join(", ")}` : "", ", event markers and screen timing."));
+  for (const v of p.video || []) {       // cameras film the participant: say so before the session starts
+    box.append(h("div", {class: "alert info rec-video"}, icon("camera"), h("div", {},
+      h("b", {}, `Video of the participant is recorded (camera “${v.device}”${v.screens?.length ? `, during ${v.screens.join(", ")}` : ""}).`),
+      ` Video is personal data: the participant must agree to being filmed, and the files in video/ are kept like other identifiable data. Support bundles never include them.`)));
+  }
   box.append(h("button", {type: "button", class: "btn sm ghost rec-review", onclick: () => EDGE.go("measures")}, "Review measures", icon("chev-right")));
   return box;
 }

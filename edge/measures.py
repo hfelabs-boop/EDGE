@@ -130,7 +130,13 @@ def recording_plan(exp) -> dict[str, Any]:
             streams, note = [], ""
         plan["devices"].append({"id": d.id, "type": d.type, "record": d.record, "markers": d.markers,
                                 "streams": streams, "note": note,
-                                "files": [f"streams/{d.id}.{s['name']}.csv" for s in streams] if d.record else []})
+                                "files": ([f"streams/{d.id}.{s['name']}.csv" for s in streams]
+                                          + list(getattr(cls, "planned_files", lambda *_: [])(d.id, d.options) or []))
+                                if d.record else []})
+        if "video" in getattr(cls, "capabilities", ()) and d.record:      # cameras film the participant
+            from .camera import PRIVACY_NOTE
+            plan.setdefault("video", []).append({"device": d.id, "type": d.type, "note": PRIVACY_NOTE,
+                                                 "screens": list(d.options.get("screens") or [])})
 
     data = exp.settings.get("data") or {}
     plan["always"] = [

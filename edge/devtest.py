@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import threading
 import time
+from pathlib import Path
 from typing import Any
 
 from .clock import now
@@ -27,12 +28,13 @@ TRIGGER_CHANNELS = ("TRIG", "trigger", "event", "user", "USER", "marker", "code"
 SIM_MAP = {"tobii": "sim_eyetracker", "gazepoint": "sim_eyetracker", "gtec": "sim_eeg", "mindware": "sim_physio",
            "lsl_inlet": "sim_eeg", "ttl_serial": "ttl_loopback", "parallel_port": "ttl_loopback",
            "lsl_markers": "ttl_loopback", "trigger_adapter": "ttl_loopback", "serial_inputs": "sim_inputs",
-           "parallel_inputs": "sim_inputs", "labjack": "sim_inputs", "voice_key": "sim_inputs"}
+           "parallel_inputs": "sim_inputs", "labjack": "sim_inputs", "voice_key": "sim_inputs",
+           "camera": "sim_camera"}
 SIMULATORS = frozenset(SIM_MAP.values())
 
 
 def test_device(dtype: str, did: str, options: dict[str, Any] | None = None, seconds: float = 3.0,
-                connect_timeout: float = 8.0, marker: bool = True) -> dict[str, Any]:
+                connect_timeout: float = 8.0, marker: bool = True, snapshot_dir: Any = None) -> dict[str, Any]:
     from .devices import create_device
     res: dict[str, Any] = {"device": did, "type": dtype, "connected": False, "streams": {}, "inputs": [],
                            "marker": None, "messages": []}
@@ -90,7 +92,8 @@ def test_device(dtype: str, did: str, options: dict[str, Any] | None = None, sec
             dev.poll()
             for ev in dev.drain():
                 res["inputs"].append({"input": ev.name, "down": ev.down, "t": round(ev.time - t0, 4)})
-            if marker and sent_at is None and now() - t0 > min(1.0, seconds / 3) and "markers" in dev.capabilities:
+            if marker and sent_at is None and now() - t0 > min(1.0, seconds / 3) and "markers" in dev.capabilities \
+                    and "video" not in dev.capabilities:       # (a camera only puts markers in its video)
                 sent_at = now()
                 try:
                     dev.send_marker(Marker("edge_test", sent_at, code=code, source="edge.test"))
@@ -99,6 +102,8 @@ def test_device(dtype: str, did: str, options: dict[str, Any] | None = None, sec
                     res["marker"] = {"sent": False, "error": f"{type(e).__name__}: {e}"}
             time.sleep(0.002)
         dur = now() - t0
+        if "video" in dev.capabilities:       # cameras: a picture, the size and the measured frame rate
+            _camera_result(dev, res, snapshot_dir)
         try:
             res["quality"] = dev.quality()
         except Exception as e:
@@ -133,8 +138,45 @@ def test_device(dtype: str, did: str, options: dict[str, Any] | None = None, sec
     return res
 
 
+def _camera_result(dev: Any, res: dict[str, Any], snapshot_dir: Any) -> None:
+    import base64
+    try:
+        info = dev.info()
+        res["camera"] = {k: info.get(k) for k in ("width", "height", "fps_requested", "fps_measured", "dropped",
+                                                    "backend", "simulated") if k in info}
+        res["camera"]["frames"] = getattr(dev, "frames_live", None)
+        png = dev.snapshot_png()
+    except Exception as e:
+        res["camera_error"] = f"camera snapshot: {type(e).__name__}: {e}"
+        return
+    if not png:
+        return
+    res["snapshot_png"] = base64.b64encode(png).decode("ascii")
+    if snapshot_dir is not None:
+        try:
+            from .data import safe_filename
+            p = Path(snapshot_dir) / f"{safe_filename(res['device'])}_snapshot.png"
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(png)
+            res["snapshot"] = str(p)
+        except OSError as e:
+            res["camera_error"] = f"the snapshot could not be saved: {e}"
+
+
 def _messages(res: dict[str, Any]) -> list[str]:
-    out = [f"connected{(' — ' + ', '.join(f'{k}: {v}' for k, v in res['info'].items())) if res.get('info') else ''}"]
+    info = {"camera":(res.get("info") or {}).get("backend") or "?"} if res.get("camera") else res.get("info")
+    out = [f"connected{(' — ' + ', '.join(f'{k}: {v}' for k, v in info.items())) if info else ''}"]
+    c = res.get("camera")
+    if c:
+        fps, want = c.get("fps_measured"), c.get("fps_requested")
+        line = (f"camera: {c.get('width')}×{c.get('height')}, " + (f"{fps:g} frames/s" if fps else "no frame rate yet")
+                + (f" (asked for {want:g})" if want else "") + f", {c.get('dropped') or 0} dropped")
+        if fps and want and fps < 0.8 * want:
+            line += (f": only {fps:g} of {want:g} frames/s (too little light, a busy USB hub, or a picture size the "
+                     "camera can't deliver at that rate)")
+        out.append(line)
+        if res.get("snapshot"):
+            out.append(f"a snapshot is saved: {res['snapshot']}")
     for name, s in res["streams"].items():
         if s["status"] == "silent":
             out.append(f"stream {name}: no data at all (nominal {s['nominal']:g}/s): is the device recording / streaming?")
@@ -188,7 +230,11 @@ def test_experiment_device(exp, did: str, seconds: float = 3.0, simulate: bool =
         dtype, options = sim, {k: v for k, v in options.items() if k in keep}
     elif dtype in SIMULATORS:
         note = f"SIMULATED: '{dtype}' is EDGE's simulator in the experiment itself, not real hardware"
-    res = test_device(dtype, did, options, seconds=seconds)
+    snap = None
+    from .devices import device_registry
+    if "video" in getattr(device_registry().get(dtype), "capabilities", ()):
+        snap = Path(exp.base_dir) / str((exp.settings.get("data") or {}).get("dir") or "data") / "device_tests"
+    res = test_device(dtype, did, options, seconds=seconds, snapshot_dir=snap)
     if note:
         res["simulated"] = dtype
         res["messages"] = [note] + list(res.get("messages") or [])

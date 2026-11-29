@@ -395,7 +395,8 @@ async function startPlay(routine) {
   put(el, h("div", {class: "play-bar"},
     h("span", {class: "play-title"}, h("b", {}, `Trying “${S.exp.name || docName()}”`), h("span", {class: "play-scope"}, scope)),
     h("span", {class: "play-hint"}, ((S.exp.devices || []).some((d) => ["tobii", "gazepoint", "sim_eyetracker", "mouse_gaze"].includes(d.type)) ? "Your mouse is your gaze · " : "") + (playUsesMic() ? "Your microphone records · " : "") + "Respond like a participant · Esc stops"),
-    h("span", {class: "play-rec", hidden: ""}, icon("microphone"), "Recording"), h("span", {class: "grow"}), stop),
+    h("span", {class: "play-rec", hidden: ""}, icon("microphone"), "Recording"),
+    h("span", {class: "play-camrec", hidden: ""}, icon("camera"), "Filming"), h("span", {class: "grow"}), playCamToggle(), stop),
   h("div", {class: "play-stage"}, cv, frame),
   h("div", {class: "play-end", id: "play-end", hidden: ""}));
   const fit = () => {
@@ -454,6 +455,7 @@ async function playLoop(cv, frame) {
     if (!P.on) return;
     if (f.drawn) { P.last = f; drawPlayFrame(cv, f); }
     playMediaFrame(f);
+    playCamFrame(f);
     if (f.trial !== undefined) playCounter(f);
     for (const snd of f.sounds || []) { P.sound = Math.max(P.sound, snd.id); playTrySound(snd); }
     if (f.page) { if (frame.dataset.src !== f.page) { frame.src = f.page; frame.dataset.src = f.page; } frame.classList.remove("hidden"); }
@@ -783,10 +785,93 @@ function playMediaFrame(f) {
 }
 
 function playMediaDetach() {
+  playCamDetach();
   for (const file of [...PM.recs.keys()]) playRecStop(file);
   try { PM.stream?.getTracks().forEach((t) => t.stop()); } catch { /* already stopped */ }
   try { PM.ctx?.close(); } catch { /* already closed */ }
   PM.stream = PM.ctx = PM.src = PM.micAsked = null; PM.micError = null; PM.pads = {};
+}
+
+/* ================================================================== Try it: the browser's camera (opt-in)
+ * An experiment with a camera device lists it in the frame ({video: ["face"]}) while it would film. Nothing is filmed
+ * unless the person presses "Use my camera" in the Try-it bar (off at every start): then the browser films with this
+ * computer's camera (getUserMedia + MediaRecorder, WebM) and, when the camera stops, uploads the file to
+ * /api/play/video, which keeps it as video/<camera>.webm in this try's own session folder, for a camera of the running
+ * Try it only. Real sessions film with EDGE itself (edge/devices/camera.py), with every frame's time. */
+const PV = {on: false, stream: null, recs: new Map(), asked: null};
+const playHasCamera = () => EDGE.feature("cameras") && (S.exp?.devices || []).some((d) => d.type === "camera" || d.type === "sim_camera");
+function playCamToggle() {
+  if (!playHasCamera()) return null;
+  PV.on = false;
+  const b = h("button", {type: "button", class: "btn sm ghost play-cam", "aria-pressed": "false", "data-fkey": "play:camera",
+    "data-tip": "Film yourself with this computer's camera while you try it; the video is saved with this try's data. Off unless you turn it on."},
+  icon("camera"), "Use my camera");
+  b.onclick = () => playCamSet(!PV.on);
+  return b;
+}
+function playCamSet(on) {
+  PV.on = on;
+  const b = $("#play .play-cam");
+  if (b) { b.setAttribute("aria-pressed", String(on)); b.classList.toggle("on", on); b.replaceChildren(icon("camera"), on ? "Camera on" : "Use my camera"); }
+  if (!on) for (const d of [...PV.recs.keys()]) playCamStop(d);
+  ui.announce(on ? "Your camera films this try." : "Your camera is off.");
+}
+function playCamStream() {
+  PV.asked ||= (async () => {
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) throw new Error("this browser can't film here (it needs http://127.0.0.1 or localhost)");
+      PV.stream = await navigator.mediaDevices.getUserMedia({video: true, audio: false});
+    } catch (e) {
+      const why = e && e.name === "NotAllowedError" ? "the camera wasn't allowed" : e && e.name === "NotReadableError" ? "the camera is busy in another program" : (e && e.message) || "no camera";
+      toast(`Try it can't film: ${why}.`, {tone: "warning", ms: 8000});
+      PV.asked = null; playCamSet(false);
+    }
+    return PV.stream;
+  })();
+  return PV.asked;
+}
+async function playCamStart(dev) {
+  const rec = {chunks: [], mr: null, done: false};
+  PV.recs.set(dev, rec);
+  const stream = await playCamStream();
+  if (!stream || rec.done) return;
+  try {
+    const type = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"].find((t) => window.MediaRecorder?.isTypeSupported?.(t));
+    if (!type) throw new Error("this browser can't record WebM video");
+    rec.mr = new MediaRecorder(stream, {mimeType: type});
+    rec.mr.ondataavailable = (e) => { if (e.data && e.data.size) rec.chunks.push(e.data); };
+    rec.mr.onstop = () => playCamUpload(dev, rec);
+    rec.mr.start(1000);
+  } catch (e) { toast(`Try it can't film: ${e.message || e}`, {tone: "warning", ms: 8000}); }
+}
+function playCamStop(dev) {
+  const rec = PV.recs.get(dev); if (!rec) return;
+  PV.recs.delete(dev); rec.done = true;
+  try { if (rec.mr && rec.mr.state !== "inactive") rec.mr.stop(); } catch { /* already stopped */ }
+}
+async function playCamUpload(dev, rec) {
+  if (!rec.chunks.length) return;
+  try {
+    const r = await fetch(`/api/play/video?device=${encodeURIComponent(dev)}`, {method: "POST", headers: {"Content-Type": "video/webm"}, body: new Blob(rec.chunks, {type: "video/webm"})});
+    const j = await r.json().catch(() => ({}));
+    if (!j.ok && j.error) console.warn("camera recording not saved:", j.error);
+  } catch { /* the builder went away: nothing to keep it in */ }
+}
+function playCamFrame(f) {
+  const want = new Set(PV.on ? (f.video || []) : []);
+  for (const d of want) if (!PV.recs.has(d)) playCamStart(d);
+  for (const d of [...PV.recs.keys()]) if (!want.has(d)) playCamStop(d);
+  const pill = $("#play .play-camrec");
+  if (pill) pill.hidden = !PV.recs.size;
+}
+function playCamDetach() {
+  for (const d of [...PV.recs.keys()]) playCamStop(d);
+  const stream = PV.stream;
+  PV.stream = PV.asked = null; PV.on = false;
+  document.querySelector("#play .play-camrec")?.setAttribute("hidden", "");
+  document.querySelector("#play .play-cam")?.remove();
+  // the recorder hands over its last piece just after stop(): release the camera a moment later
+  if (stream) setTimeout(() => { try { stream.getTracks().forEach((t) => t.stop()); } catch { /* already stopped */ } }, 500);
 }
 
 /* ================================================================== Run with a participant (W11) */
@@ -998,7 +1083,8 @@ function runLiveView() {
     h("span", {class: "run-clock t-2", id: "run-clock"}, ""), h("span", {class: "grow"}), stop);
   const stLine = h("p", {class: "t-small t-2 run-stline", id: "run-stline"}, r.recovered ? "Found the session again after the page reloaded." : "Starting: opening the window and connecting devices…");
   const log = h("pre", {class: "run-log mono", id: "run-log"});
-  return h("div", {class: "run-live"}, runHead("Run with a participant"), h("section", {class: "card pad run-livecard"}, head, stLine,
+  const cams = h("div", {class: "run-cams", id: "run-cams", hidden: ""});
+  return h("div", {class: "run-live"}, runHead("Run with a participant"), h("section", {class: "card pad run-livecard"}, head, stLine, cams,
     sdOn() ? consoleLivePanel() : "", RUN.mon.el,      // console.js: pause, quality, notes
     h("details", {class: "run-logbox"}, h("summary", {}, "Log"), log)),
   h("p", {class: "t-caption run-note"}, "You can keep working: the recording pill on the Run tab brings you back here. Saved changes apply to the next participant."));
@@ -1034,8 +1120,28 @@ function runPoll() {
   };
   RUN.poll = setTimeout(tick, 0);
 }
+/* Cameras of the running session: a small picture every 2 s (preview: true), frames per second and dropped frames. */
+function runCamerasUpdate(st) {
+  const box = $("#run-cams"), cams = st.monitor?.camera || {};
+  if (!box || !S.run?.id) return;
+  const ids = Object.keys(cams);
+  box.hidden = !ids.length;
+  for (const id of ids) {
+    const c = cams[id];
+    let fig = box.querySelector(`[data-cam="${CSS.escape(id)}"]`);
+    if (!fig) {
+      fig = h("figure", {class: "run-cam", "data-cam": id}, h("img", {alt: `What the camera “${id}” films`, width: "160"}), h("figcaption", {class: "t-caption"}));
+      box.append(fig);
+    }
+    const key = `${c.frames}`;
+    const img = fig.querySelector("img");
+    if (img.dataset.key !== key) { img.dataset.key = key; img.src = `/api/run_camera?id=${encodeURIComponent(S.run.id)}&device=${encodeURIComponent(id)}&n=${key}`; }
+    fig.querySelector("figcaption").textContent = `${id}: ${c.fps_measured ? c.fps_measured + " frames/s" : "starting"} · ${c.dropped || 0} dropped · video, personal data`;
+  }
+}
 function runLiveUpdate(st) {
   RUN.mon?.update(st);
+  runCamerasUpdate(st);
   if (typeof consoleLiveUpdate === "function") consoleLiveUpdate(st);
   const log = $("#run-log"); if (log) log.textContent = (st.output || []).slice(-40).join("\n");
   const line = $("#run-stline");

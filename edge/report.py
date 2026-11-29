@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 TRIGGER_COLUMNS = ("TRIG", "trigger", "event", "user", "USER", "marker", "code", "Trigger")
-SIMULATORS = ("sim_eyetracker", "sim_eeg", "sim_physio", "sim_inputs", "ttl_loopback")
+SIMULATORS = ("sim_eyetracker", "sim_eeg", "sim_physio", "sim_inputs", "ttl_loopback", "sim_camera")
 
 
 def analyze_session(path: str | Path) -> dict[str, Any]:
@@ -48,6 +48,7 @@ def analyze_session(path: str | Path) -> dict[str, Any]:
     rep["measures"] = _measures(root) if not incomplete else None
     rep["display_latency"] = _light_sensor(root, flip_events)
     rep["audio_latency"] = _sound_sensor(root, events)
+    rep["cameras"] = _cameras(meta)
     rep["verdict"] = _verdict(rep)
     return rep
 
@@ -264,6 +265,9 @@ def _analyze_stream(path: Path, meta: dict[str, Any], events: list[dict[str, Any
                 trig.append((t, row[tcol]))
     out: dict[str, Any] = {"samples": len(times), "nominal_srate": nominal,
                            "clock_model": dmeta.get("clock_model")}
+    kind = dmeta.get("streams", {}).get(stream, {}).get("kind")
+    if kind:
+        out["kind"] = kind
     if len(times) > 2:
         dur = times[-1] - times[0]
         out["duration_s"] = round(dur, 3)
@@ -310,6 +314,18 @@ def _analyze_stream(path: Path, meta: dict[str, Any], events: list[dict[str, Any
     return out
 
 
+def _cameras(meta: dict[str, Any]) -> dict[str, Any]:
+    """Every camera of the session: frames, measured against requested frame rate, dropped frames, the file."""
+    out = {}
+    for did, d in (meta.get("devices") or {}).items():
+        info = (d or {}).get("info") or {}
+        if isinstance(info, dict) and info.get("video"):
+            out[did] = {k: info.get(k) for k in ("frames", "fps_requested", "fps_measured", "dropped", "dropped_pct",
+                                                 "width", "height", "file", "file_bytes", "codec", "backend",
+                                                 "screens", "simulated", "browser")}
+    return out
+
+
 def _marker_error(e: dict[str, Any], t: float, device: str) -> float:
     """How far a trigger seen at ``t`` is from where its marker belongs (s). A flip-locked marker belongs at its
     flip; a marker of an input event (key press, click) can only leave once EDGE has read the input, so it
@@ -342,7 +358,18 @@ def _verdict(rep: dict[str, Any]) -> list[str]:
     t = rep.get("timing") or {}
     if t.get("dropped_pct", 0) > 1:
         notes.append(f"WARNING: {t['dropped_pct']:.1f}% dropped frames")
+    for did, c in (rep.get("cameras") or {}).items():
+        want, got = c.get("fps_requested"), c.get("fps_measured")
+        if want and got and got < 0.9 * want and not c.get("simulated"):
+            notes.append(f"WARNING: camera {did} recorded {got:g} frames/s, not the {want:g} asked for: the video's "
+                         "times are in video/" + f"{did}.frames.csv (use them, not the video player's clock)")
+        if (c.get("dropped_pct") or 0) > 1:
+            notes.append(f"WARNING: camera {did} dropped {c.get('dropped')} frames ({c['dropped_pct']:g}%)")
+        if not c.get("frames") and not c.get("browser"):
+            notes.append(f"WARNING: camera {did} recorded no frames")
     for name, s in rep["streams"].items():
+        if s.get("kind") == "Video":
+            continue          # cameras: reported above, against their own frame rate
         if s.get("gaps"):
             notes.append(f"WARNING: {name} has {s['gaps']} gaps (longest {s['longest_gap_ms']} ms)")
         tr = s.get("triggers")
@@ -445,6 +472,22 @@ def format_report(rep: dict[str, Any]) -> str:
         lines += [f"Staircase {lid}: threshold {f'{thr:.4g}' if isinstance(thr, (int, float)) else '—'} "
                   f"(mean of the last reversals; {len(lp.get('reversals') or [])} reversals, {lp.get('trials')} trials). "
                   f"Also in session.json (variables.{lid}_threshold).", ""]
+    cams = rep.get("cameras") or {}
+    if cams:
+        lines.append("Cameras (video of the participant: personal data)")
+        for did, c in cams.items():
+            if c.get("browser"):
+                lines.append(f"  {did}: filmed by the browser during Try it (approximate timing)")
+                continue
+            size = f", {c['file_bytes'] / 1e6:.1f} MB" if c.get("file_bytes") else ""
+            fps = f"{c['fps_measured']:g} frames/s" if c.get("fps_measured") else "no frame rate"
+            lines.append(f"  {did}: {c.get('frames') or 0} frames, {fps} (asked for {c.get('fps_requested') or 0:g}), "
+                         f"{c.get('dropped') or 0} dropped ({c.get('dropped_pct') or 0:g}%), "
+                         f"{c.get('width')}×{c.get('height')}, {c.get('file') or 'no video file'}"
+                         f"{' (' + c['codec'] + ')' if c.get('codec') else ''}{size}"
+                         + (" [simulated]" if c.get("simulated") else "")
+                         + (f", only during {', '.join(c['screens'])}" if c.get("screens") else ""))
+        lines.append("")
     what = " (simulated)" if rep.get("dry_run") else ""
     al = rep.get("audio_latency")
     if al and al.get("matched"):

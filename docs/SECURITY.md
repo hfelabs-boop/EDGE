@@ -86,7 +86,18 @@ refused as a whole, before anything is written.
 ## Support bundles
 
 `edge support-bundle` removes participant information from the session it includes and does not
-include trial data unless asked. Read the bundle's `README` before sending it on.
+include trial data unless asked. It never includes video (camera recordings, their frame tables or camera
+snapshots), whatever is asked. Read the bundle's `README` before sending it on.
+
+## Cameras
+
+Video of participants is personal data (see [DEVICES.md](DEVICES.md#cameras)). A network camera's
+password in its `rtsp://user:password@…` address is shown as `•••` in session.json, logs and messages. In Try it
+the browser films only after the person presses **Use my camera**; its upload (`POST /api/play/video?device=…`)
+is behind the same guard as every other endpoint, is accepted only for a camera device of the running Try it, only
+as WebM, and is written only as `video/<device>.webm` in that try's own session folder (never a path from the
+request). A lab can turn cameras off altogether (`EDGE_FEATURES=cameras=off`): the endpoints answer 403 and a
+camera device refuses to start.
 
 ## Experiment assistant
 

@@ -36,6 +36,7 @@ class BrowserBackend(HeadlessBackend):
         self.last_seen = master_now()
         self.recording: dict[str, dict[str, Any]] = {}     # microphone items recording now: file -> options
         self.audio_files: dict[str, str | None] = {}       # every file a microphone item asked for -> where it goes
+        self.video: dict[str, dict[str, Any]] = {}          # cameras of this Try it: device id -> {dest, on}
 
     def set_background(self, color: Any) -> None:
         self.background = color
@@ -50,7 +51,8 @@ class BrowserBackend(HeadlessBackend):
         with self.lock:
             self.frame = {"seq": self.n_flips, "t": t, "drawn": [[k, _jsonable(p)] for k, p in drawn],
                           "background": self.background, "page": self.page_url,
-                          "record": [{"file": f, **o} for f, o in self.recording.items()]}
+                          "record": [{"file": f, **o} for f, o in self.recording.items()],
+                          "video": [d for d, v in self.video.items() if v["on"]]}
         return t
 
     def play_sound(self, source: Any, volume: float = 1.0, **kw: Any) -> Any:
@@ -96,6 +98,41 @@ class BrowserBackend(HeadlessBackend):
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(data)
         return file
+
+    # ------------------------------------------------------------ cameras (the browser films, if the person allows it)
+    def start_video(self, device: str, dest: Path) -> None:
+        """A camera device of this Try it: while it is listed in the frame's ``video``, the browser may film with its
+        own camera (only if the person turned on "Use my camera") and upload the file to /api/play/video."""
+        with self.lock:
+            self.video[device] = {"dest": Path(dest), "on": True, "t0": master_now()}
+
+    def stop_video(self, device: str) -> None:
+        with self.lock:
+            if device in self.video:
+                self.video[device]["on"] = False
+                self.video[device]["t1"] = master_now()
+
+    VIDEO_TYPES = {"webm": b"\x1a\x45\xdf\xa3"}
+
+    def save_video(self, device: str, data: bytes) -> str:
+        """Save the browser's recording for a camera of this Try it (only for those, only as video/<device>.webm)."""
+        with self.lock:
+            v = self.video.get(device)
+        if v is None:
+            raise ValueError("no camera of this Try it is called that")
+        if not data.startswith(self.VIDEO_TYPES["webm"]):
+            raise ValueError("the recording is not a WebM video")
+        dest = Path(v["dest"])
+        if dest.suffix != ".webm" or dest.parent.name != "video":
+            raise ValueError("this Try it doesn't save camera recordings")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(data)
+        import json as _json
+        meta = {"source": "browser (Try it)", "device": device, "file": dest.name, "bytes": len(data),
+                "started": v.get("t0"), "stopped": v.get("t1"),
+                "note": "filmed by the browser's camera during Try it: frame times are not recorded, timing is approximate"}
+        dest.with_name(dest.stem + ".tryit.json").write_text(_json.dumps(meta, indent=1), encoding="utf-8")
+        return dest.name
 
     # ------------------------------------------------------------ input from the browser
     def push(self, kind: str, name: str, down: bool = True, pos: tuple[float, float] | None = None,
@@ -495,6 +532,15 @@ class PlayManager:
             return {"ok": False, "error": "Try it isn't running"}
         try:
             return {"ok": True, "saved": self.player.backend.save_audio(file, data)}
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+
+    def video(self, device: str, data: bytes) -> dict[str, Any]:
+        """The browser's camera recording during Try it (opt-in, edge/builder/static/simple.js)."""
+        if self.player is None:
+            return {"ok": False, "error": "Try it isn't running"}
+        try:
+            return {"ok": True, "saved": self.player.backend.save_video(device, data)}
         except ValueError as e:
             return {"ok": False, "error": str(e)}
 

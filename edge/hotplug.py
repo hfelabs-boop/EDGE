@@ -1,14 +1,16 @@
 """Plug and play: notice hardware being plugged in and out, and say what it is.
 
 ``snapshot()`` asks every detection backend what is connected *now*; each answer is an item (a dict) with a
-``kind`` (serial, lsl, gamepad, audio, monitor, tobii, gazepoint, labjack, parallel), a stable ``id`` and what the
+``kind`` (serial, lsl, gamepad, audio, monitor, tobii, gazepoint, labjack, parallel, camera), a stable ``id`` and what the
 device reports about itself. ``Watcher`` polls the snapshot every ~2 seconds in a background thread, compares it
 with the previous one and keeps a numbered list of ``connected`` / ``disconnected`` events, each identified with
 the knowledge base in :mod:`edge.hardware_db`.
 
 Detection is passive. Serial ports are only *listed* (pyserial's list_ports reads what the operating system
 knows about them); no port is opened or written to. LSL streams are found by listening for their announcements;
-Gazepoint is looked for on this computer only (127.0.0.1:4242). The one exception is :func:`identify_cedrus`,
+Gazepoint is looked for on this computer only (127.0.0.1:4242). Cameras are listed from what the operating system
+knows (/sys/class/video4linux on Linux, FFmpeg's device list on macOS and Windows); none is opened, except by an
+explicit scan on a computer where they can't be listed (OpenCV then tries the first few camera numbers). The one exception is :func:`identify_cedrus`,
 which runs only when the researcher clicks "Identify" on a device recognised as a Cedrus box, and asks it for its
 name with the documented XID query commands (``_c1``, ``_d1``, ``_d2``, ``_d3``), which change nothing on the device.
 
@@ -196,15 +198,22 @@ def list_parallel() -> list[dict[str, Any]]:
     return []
 
 
+def list_cameras() -> list[dict[str, Any]]:
+    """Cameras (webcams, USB capture devices), listed without opening them (see :mod:`edge.camera`)."""
+    from . import features
+    from .camera import list_cameras as _list
+    return _list(probe=False) if features.enabled("cameras") else []
+
+
 BACKENDS: dict[str, Callable[[], list[dict[str, Any]]]] = {
     "serial": list_serial, "lsl": list_lsl, "gamepad": list_gamepads, "audio": list_audio_inputs,
     "monitor": list_monitors, "tobii": list_tobii, "gazepoint": list_gazepoint, "labjack": list_labjack,
-    "parallel": list_parallel,
+    "parallel": list_parallel, "camera": list_cameras,
 }
 # Looked for in the background every poll: cheap and safe off the main thread. pyglet (gamepads, monitors) must run on
 # the main thread on macOS, so there they are only listed by an explicit scan.
-WATCHED = ("serial", "lsl", "gamepad", "audio", "monitor", "tobii", "gazepoint", "labjack", "parallel")
-SLOW = {"tobii": 10.0, "monitor": 6.0, "audio": 6.0, "gamepad": 4.0, "labjack": 6.0, "lsl": 4.0}     # seconds between looks
+WATCHED = ("serial", "lsl", "gamepad", "audio", "monitor", "tobii", "gazepoint", "labjack", "parallel", "camera")
+SLOW = {"tobii": 10.0, "monitor": 6.0, "audio": 6.0, "gamepad": 4.0, "labjack": 6.0, "lsl": 4.0, "camera": 6.0}     # seconds between looks
 
 
 def fake_items() -> list[dict[str, Any]] | None:
@@ -244,6 +253,8 @@ def identity(item: dict[str, Any]) -> str:
         return f"gamepad:{item.get('guid') or item.get('name')}:{item.get('index')}"
     if k == "audio":
         return f"audio:{item.get('name')}"
+    if k == "camera":
+        return f"camera:{item.get('name')}:{item.get('device', item.get('index'))}"
     return f"{k}:{item.get('port') or item.get('name')}"
 
 
@@ -420,7 +431,7 @@ def _same(a: dict[str, Any], b: dict[str, Any]) -> bool:
 
 # ============================================================================ is the experiment's hardware there?
 NOT_PHYSICAL = {"sim_eyetracker", "sim_eeg", "sim_physio", "sim_inputs", "mouse_gaze", "ttl_loopback", "lsl_markers",
-                "udp_messages"}
+                "udp_messages", "sim_camera"}
 
 
 def _opt(d: dict[str, Any], k: str) -> str:
@@ -489,12 +500,34 @@ def presence(devices: list[dict[str, Any]], items: list[dict[str, Any]],
             else:
                 hit = next((x for x in c if want.isdigit() and str(x.get("index")) == want or want.lower() in str(x.get("name", "")).lower()), None)
                 res = _found(hit, "") if hit else ({"state": "missing", "detail": f"no microphone “{want}”"} if c else res)
+        elif t == "camera":
+            res = _camera_presence(_opt(d, "device"), by_kind.get("camera"))
         elif t == "gtec" and _opt(d, "mode") == "unicorn":
             serial = _opt(d, "serial")
             c = [x for x in by_kind.get("serial", []) if serial and serial in _txt(x)]
             res = _found(c[0], serial) if c else res
         out[did] = res
     return out
+
+
+def _camera_presence(want: str, cams: list[dict[str, Any]] | None) -> dict[str, Any]:
+    from .camera import parse_device
+    kind, v = parse_device(want)
+    if kind == "url":
+        return {"state": "unknown", "detail": "a network camera: EDGE can't see it from here (Test it to check)"}
+    if kind == "lavfi":
+        return {"state": "unknown", "detail": "FFmpeg's test picture: nothing to plug in"}
+    if cams is None:
+        return {"state": "unknown", "detail": "cameras are not listed on this computer"}
+    if kind == "index":
+        hit = next((c for c in cams if str(c.get("index")) == str(v)), None) or (cams[v] if v < len(cams) else None)
+    elif kind == "path":
+        hit = next((c for c in cams if str(c.get("device")) == v), None)
+    else:
+        hit = next((c for c in cams if str(v).lower() in str(c.get("name", "")).lower()), None)
+    if hit:
+        return _found(hit, str(hit.get("name") or ""))
+    return {"state": "missing", "detail": f"no camera “{want or 0}”" if cams else "no camera found"}
 
 
 def _conn(d: dict[str, Any]) -> str:
@@ -561,7 +594,19 @@ def identify_cedrus(port: str, timeout: float = 0.5) -> dict[str, Any]:  # pragm
 
 def scan(lsl_timeout: float = 1.0) -> list[dict[str, Any]]:
     """Everything connected now, identified (one look, for ``edge scan`` and Find devices)."""
-    return [describe(it) for it in snapshot(lsl_timeout=lsl_timeout).values()]
+    items = list(snapshot(lsl_timeout=lsl_timeout).values())
+    if fake_items() is None and not any(it.get("kind") == "camera" for it in items):
+        try:      # cameras that can't be listed (Windows without FFmpeg): try the first few numbers with OpenCV
+            from . import features
+            from .camera import probe_opencv
+            if not features.enabled("cameras"):
+                raise RuntimeError("cameras are turned off")
+            for it in probe_opencv():
+                it["id"] = identity(it)
+                items.append(it)
+        except Exception:
+            pass
+    return [describe(it) for it in items]
 
 
 def format_item(it: dict[str, Any]) -> str:

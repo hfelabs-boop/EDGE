@@ -177,6 +177,8 @@ def device_catalogue(full: bool) -> str:
     from ..devices import device_registry
     out = []
     for k, d in sorted(device_registry().items()):
+        if not full and getattr(d, "in_compact_primer", True) is False:
+            continue
         desc = d.description if full else _first_sentence(d.description)
         opts = ", ".join(d.options_schema) if full else ""
         out.append(f"- {k}: {desc}" + (f" options: {opts}" if opts else ""))

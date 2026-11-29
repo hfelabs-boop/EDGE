@@ -442,10 +442,13 @@ def create_server(root: str | Path = ".") -> FastMCP:
     @tool
     def test_device(path: str, device: str, seconds: float = 3.0, simulate: bool = False) -> dict[str, Any]:
         """Connect one of the experiment's devices for a few seconds: connected or why not, samples per second per
-        stream vs nominal, inputs seen (button presses), and whether a test marker was sent / came back."""
+        stream vs nominal, inputs seen (button presses), and whether a test marker was sent / came back. Cameras:
+        picture size, measured frames per second, dropped frames, and where a snapshot (PNG) was saved."""
         from .devtest import test_experiment_device
         from .model import Experiment
-        return test_experiment_device(Experiment.load(ws.path(path)), device, seconds, simulate)
+        res = test_experiment_device(Experiment.load(ws.path(path)), device, seconds, simulate)
+        res.pop("snapshot_png", None)        # the picture itself is in the saved file (res["snapshot"])
+        return res
 
     @tool
     def preflight(path: str) -> dict[str, Any]:

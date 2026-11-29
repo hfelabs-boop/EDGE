@@ -1071,6 +1071,9 @@ def session_tables(st: SessionTables, layout: str = "wide") -> dict[str, tuple[l
     _, wide = wide_trials(st, drop_empty=False) if layout == "long" else (cols, rows)
     scols, srows, _ = summarize(st, wide)
     dd = data_dictionary(st, cols, rows)
+    if (st.root / "video").is_dir():      # cameras: what the frame tables in video/ hold
+        from .camera import dictionary_rows
+        dd += dictionary_rows(st.root)
     ev_cols = ["time", "label", "code", "source", "on_flip"]
     t = timing_row(st)
     out = {"trials": (cols, rows), "summary": (scols, srows), "dictionary": (DICT_COLS, dd),
@@ -1274,6 +1277,10 @@ streams/             device recordings: time (aligned master clock), device_time
                      (each channel's units and the gaze coordinates: session.json -> devices -> streams)
 audio/               spoken answers (microphone items): one WAV per screen, <routine_index>_<screen>_<item>.wav;
                      audio/manifest.csv lists them with their trial, speech onset and an empty transcript column
+video/               cameras: <camera>.mp4 (or .avi / .webm), <camera>.frames.csv (every frame's time on the master
+                     clock), <camera>.markers.csv (each marker and its frame); manifest.csv lists the videos and
+                     trial_frames.csv says which frames belong to which screen of which trial.
+                     VIDEO OF PARTICIPANTS IS PERSONAL DATA: keep it like other identifiable data
 session.json        settings, devices, clock models, marker codebook, timing summary, seed
 experiment.yaml      the exact experiment that produced this data
 analysis/            results of `edge analyze` (fixations, AOI reports, EEG/pupil epochs), when you run it
@@ -1296,6 +1303,9 @@ def auto_export(session_dir: str | Path, settings: dict[str, Any]) -> list[Path]
     if (st.root / "audio").is_dir():      # spoken answers (microphone items): one row per recording, for transcribing
         from .audio import write_manifest
         files.append(write_manifest([st.root], st.root / "audio" / "manifest.csv")[0])
+    if (st.root / "video").is_dir():      # cameras: the video files, and which frames belong to which trial
+        from .camera import write_video_tables
+        files += write_video_tables([st.root], st.root / "video")
     wanted = settings.get("data", {}).get("exports") or []
     extra = [f for f in check_formats(wanted, need_packages=False) if f != "csv"] if wanted else []
     missing = missing_packages(extra)

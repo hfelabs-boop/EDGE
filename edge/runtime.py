@@ -178,6 +178,7 @@ class Session:
         self.calibrations: list[dict[str, Any]] = []
         self.loop_summaries: dict[str, Any] = {}
         self.frame_index = 0
+        self.current_screen: str | None = None      # the screen of the latest flip (cameras record chosen screens)
         self.last_flip: float | None = None
         self.frame_intervals: list[float] = []
         self.dropped_frames = 0
@@ -267,7 +268,7 @@ class Session:
                    "mindware": "sim_physio", "lsl_inlet": "sim_eeg", "ttl_serial": "ttl_loopback",
                    "parallel_port": "ttl_loopback", "lsl_markers": "ttl_loopback", "trigger_adapter": "ttl_loopback",
                    "serial_inputs": "sim_inputs", "parallel_inputs": "sim_inputs", "labjack": "sim_inputs",
-                   "voice_key": "sim_inputs"}
+                   "voice_key": "sim_inputs", "camera": "sim_camera"}
         from .devices import device_registry
         registry = device_registry()
         for i, spec in enumerate(self.exp.devices):
@@ -338,6 +339,7 @@ class Session:
             except Exception:
                 self.monitor.mirror_interval = 0.0       # this computer can't: stop trying
         t = self.backend.flip()
+        self.current_screen = routine
         interval = None if self.last_flip is None else t - self.last_flip
         dropped = False
         if interval is not None:
@@ -544,6 +546,7 @@ class Session:
                 for k, s in dev.streams.items()},
                 "clock_model": clock_models[did].to_dict() if did in clock_models else None}
                 for did, dev in self.devices.items()},
+            **_video_note(self.devices),
             "marker_codebook": self.codebook.codes,
             "calibrations": self.calibrations,
             "loops": self.loop_summaries,
@@ -557,6 +560,16 @@ class Session:
             "environment": _environment(),
             "preflight": self._preflight(),
         }
+
+
+def _video_note(devices: dict[str, Device]) -> dict[str, Any]:
+    """session.json says plainly when the session filmed the participant (cameras: personal data)."""
+    cams = [did for did, dev in devices.items() if "video" in dev.capabilities]
+    if not cams:
+        return {}
+    from .camera import PRIVACY_NOTE
+    return {"video": {"recorded": True, "cameras": cams, "folder": "video/",
+                      "note": f"this session contains video recordings ({', '.join(cams)}): {PRIVACY_NOTE}"}}
 
 
 def _safe(fn) -> Any:

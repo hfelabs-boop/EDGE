@@ -46,6 +46,7 @@ data/<participant>_<session>_<experiment>_<date>/
   frames.csv           every screen flip
   streams/*.csv        device data: aligned time, device time, arrival time, channels
   audio/*.wav          voice recordings (microphone items), one per screen; audio/manifest.csv lists them
+  video/               camera recordings: <camera>.mp4, .frames.csv, .markers.csv, manifest.csv, trial_frames.csv
   session.json         settings, devices, clock models, marker codebook, timing, seed, versions
   experiment.yaml      the exact experiment that ran
   exports/             extra formats from settings.data.exports (e.g. xlsx, bids)
@@ -62,6 +63,28 @@ scores of library questionnaires (`about.phq9_total`, `about.phq9_total_band`) a
 shuffled questions. The data dictionary describes each with the question's wording and answer codes.
 Signatures, uploaded files, video/audio recordings and screenshots are saved in the session's
 `survey_files/` folder; their columns hold the path.
+
+### Camera recordings (`video/`)
+
+A [camera](DEVICES.md#cameras) writes, per camera (`face` here):
+
+| file | what is in it |
+|---|---|
+| `video/face.mp4` | the video (H.264; `.avi` with MJPEG when H.264 isn't available; `.webm` from Try it) |
+| `video/face.frames.csv` | one row per frame of the video: `frame` (its number in the file, from 0), `camera_frame` (the camera's own count: a jump means pictures EDGE didn't record), `camera_time` (the camera's timestamp, when it gives one), `master_time` (when EDGE received it, on the master clock: the clock of `trials.csv`, `events.jsonl` and the device streams), `screen` (the screen showing) |
+| `video/face.markers.csv` | every event marker: `label`, `code`, `master_time`, and `frame` / `frame_time`, the first frame at or after it |
+| `video/manifest.csv` | one row per video: frames, length, frame rate asked for and measured, dropped frames, size, codec |
+| `video/trial_frames.csv` | one row per screen run (as in `trials.csv`) and camera: `screen`, `trial_key`, `loop`, `trial`, `start_time` / `end_time`, the `first_frame` and `last_frame` of that screen in the video and `video_start_s` / `video_end_s`, where that is in the video player (at the video's nominal rate) |
+| `streams/face.camera.csv` | the same frame times as a device stream (`time`, `frame`, `camera_time`), like every other device |
+
+To see trial 12: look it up in `trial_frames.csv` and jump to `video_start_s` in the player, or extract its frames
+by number (`ffmpeg -i face.mp4 -vf "select=between(n\,360\,389)" …`). For exact times use `frames.csv`, not the
+player's clock (see the sync limits in DEVICES.md). The data dictionary describes the `frames.csv` columns.
+`edge export data/ --video-manifest` lists the videos of every session in `exports/video_manifest.csv` (with full
+paths) and their frame ranges in `exports/video_trial_frames.csv`.
+
+**Video of participants is personal data.** session.json has `"video": {"recorded": true, …}` when a session
+filmed; support bundles never include anything from `video/`.
 
 ### How the trial table is built (`trials_wide.csv`)
 
@@ -148,6 +171,7 @@ edge export data/001_1_stroop_2027-02-01_101500 --formats xlsx,bids     # one se
 edge export data/ --formats csv,xlsx                                      # every participant, merged
 edge export data/ --layout long --formats parquet                         # one row per routine
 edge export data/ --formats sav,rds,rdata                                 # SPSS and R, labelled
+edge export data/ --video-manifest                                        # + the camera videos and their frames per trial
 ```
 
 | format | what you get |

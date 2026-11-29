@@ -58,6 +58,9 @@ FEATURES: dict[str, Feature] = {f.id: f for f in (
             "The survey editor and the questionnaire library (validated scales such as PHQ-9 or NASA-TLX)."),
     Feature("tutorials", "Interactive tutorials",
             "Step-by-step lessons that guide you through building and running an experiment."),
+    Feature("cameras", "Cameras (video)",
+            "Film participants with webcams, USB or network cameras in sync with the experiment, and in Try it with "
+            "the browser's camera; video of participants is personal data."),
 )}
 
 
@@ -212,6 +215,8 @@ ROUTES: list[tuple[str, str | None, str]] = [
     ("/api/survey/", "POST", "surveys"),
     ("/api/help/tutorials", "GET", "tutorials"),
     ("/api/help/tutorial", "GET", "tutorials"),
+    ("/api/play/video", "POST", "cameras"),
+    ("/api/run_camera", "GET", "cameras"),
 ]
 
 

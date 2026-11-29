@@ -1343,7 +1343,7 @@ function deviceTestBox(index) {
       title: "The same test with its simulator: no hardware needed", onclick: () => run(true)},
     busy && st.simulate ? h("span", {class: "spin"}) : icon("chip"), busy && st.simulate ? "Testing…" : "Use the simulator");
     const out = h("div", {class: "dtb-out", role: "status", "aria-live": "polite"});
-    if (busy) out.append(h("p", {class: "t-small t-2"}, isInput ? "Testing for 5 s: press the buttons or speak now…" : "Connecting and listening for 3 s…"));
+    if (busy) out.append(h("p", {class: "t-small t-2"}, isInput ? "Testing for 5 s: press the buttons or speak now…" : (info.capabilities || []).includes("video") ? "Opening the camera for 3 s…" : "Connecting and listening for 3 s…"));
     else if (st.error) out.append(inspStatusLine("error", "The test couldn't run", st.error));
     else if (st.result) {
       const r = st.result;
@@ -1355,8 +1355,10 @@ function deviceTestBox(index) {
           (r.messages || []).some(bad) ? "Connected, with something to check" : "OK"), h("span", {class: "t-caption"}, when)));
         const ul = h("ul", {class: "dtb-list"});
         for (const m of r.messages || []) ul.append(h("li", {class: bad(m) ? "warn" : "ok"}, icon(bad(m) ? "warning" : "check"), h("span", {}, m)));
-        for (const [name, s] of Object.entries(r.streams || {})) if (s.first) ul.append(h("li", {class: "info"}, icon("info"), h("span", {class: "t-caption"}, `${name} first sample: ${s.first.join(", ")}`)));
+        for (const [name, s] of Object.entries(r.streams || {})) if (s.first && !r.camera) ul.append(h("li", {class: "info"}, icon("info"), h("span", {class: "t-caption"}, `${name} first sample: ${s.first.join(", ")}`)));
         out.append(ul);
+        if (r.snapshot_png) out.append(h("figure", {class: "dtb-snap"}, h("img", {src: `data:image/png;base64,${r.snapshot_png}`, alt: `What the camera “${d.id}” sees`}),
+          h("figcaption", {class: "t-caption"}, r.camera ? `${r.camera.width} × ${r.camera.height}${r.camera.fps_measured ? `, ${r.camera.fps_measured} frames/s` : ""}${r.snapshot ? " · saved in " + String(r.snapshot).split(/[\\/]/).slice(-3).join("/") : ""}` : "")));
       }
     } else out.append(h("p", {class: "t-caption"}, "Not tested yet."));
     box.replaceChildren(h("div", {class: "dtb-btns"}, testBtn, simBtn), out);
