@@ -92,7 +92,15 @@ class RoundTripSync:
     def model(self, fit_drift: bool = True) -> ClockModel:
         if not self.samples:
             return ClockModel()
-        best = sorted(self.samples)[: max(1, int(len(self.samples) * self.keep))]
+        # keep the fastest probes of each tenth of the probing period, not the fastest overall: probes taken while
+        # the computer is busy (a 1200 Hz eye tracker streaming) are all slower, and the fastest overall would then
+        # all come from one quiet moment, leaving no time span to fit the drift on
+        t0 = min(s[2] for s in self.samples)
+        span = max(s[2] for s in self.samples) - t0
+        bins: dict[int, list[tuple[float, float, float]]] = {}
+        for s in self.samples:
+            bins.setdefault(min(9, int(10 * (s[2] - t0) / span)) if span > 0 else 0, []).append(s)
+        best = [x for b in bins.values() for x in sorted(b)[: max(1, int(len(b) * self.keep))]]
         m = fit_linear([(d, mm) for _, d, mm in best], fit_drift=fit_drift and len(best) >= 10)
         m.method = "roundtrip-" + m.method
         return m

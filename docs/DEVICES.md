@@ -12,10 +12,11 @@
    delivery time per device.
 3. **Per-device clock models.** Devices that timestamp samples on their own clock get a model
    `master = offset + slope × device_time`, fitted during the session:
-   * *round trip* (Tobii): the device time is queried repeatedly, the fastest probes are kept,
-     and drift is fitted;
-   * *arrival envelope* (Gazepoint, sample-counter amps): the lower envelope of arrival time minus
-     device time estimates the offset, and a line through the envelope gives drift;
+   * *round trip* (Tobii): the clock of the samples' `system_time_stamp` is queried repeatedly
+     (`get_system_time_stamp()`, at the start, every few seconds and at the end), the fastest probes
+     are kept, and drift is fitted;
+   * *arrival envelope* (Gazepoint's `TIME_TICK`, sample-counter amps): the lower envelope of arrival
+     time minus device time estimates the offset, and a line through the envelope gives drift;
    * *LSL*: LSL's own clock synchronization (`proc_clocksync | proc_dejitter`) puts samples on the
      master clock directly.
 4. **Aligned files.** `streams/<device>.<stream>.csv` holds `time` (aligned master time),
@@ -34,19 +35,171 @@ software can't observe.
 
 Run `edge devices` to see availability on your machine and `edge devices --json` for every option.
 
+### Eye trackers: what works, in short
+
+| | Tobii Pro — `tobii` | Gazepoint — `gazepoint` |
+|---|---|---|
+| Trackers | Tobii Pro **Spectrum, Fusion, Nano, Spark** (Tobii Pro SDK 2.x). Discontinued Pro X3-120, X2-60/30, TX300, T60XL, T60/T120, X60/X120 only with an older SDK (1.x). | **GP3, GP3 HD** (and HD+) |
+| Not supported | **Consumer trackers — Tobii Eye Tracker 4C, 5 and 5L — and Tobii Pro Glasses 2/3 and VR headsets are not supported by the Tobii Pro SDK, so EDGE can't use them.** The Pro SDK doesn't even see them. | — |
+| You need | `pip install tobii-research` (or `pip install edge-experiments[tobii]`), **64-bit Python 3.10**: the current release (2.1) only has packages for Python 3.10, on Windows 10/11, Ubuntu 22.04 (with `avahi-daemon` running) and macOS 13/14. On another Python version `pip` says *No matching distribution found*. Tobii Pro Eye Tracker Manager (free) to set up the screen and test the tracker. | **Gazepoint Control** running (it comes with the tracker; it is the server EDGE talks to). No SDK, no extra Python package. |
+| Rates | 60–1200 Hz, depending on the model (Spark and Nano 60 Hz, Fusion 60/120/250 Hz, Spectrum up to 1200 Hz) | 60 Hz (GP3), 150 Hz (GP3 HD) |
+| Calibration | drawn by EDGE in the experiment window | Gazepoint Control's own calibration window |
+| Markers | written into the next gaze sample (`marker` column) | written into Gazepoint's own data too (`USER` column) |
+
+Both report gaze as a fraction of the **whole screen**: run the experiment **full screen** on the monitor the
+tracker is set up for (`settings.window.fullscreen: true`), or gaze positions won't match what is drawn.
+When a session starts in a window, EDGE says so in the log and in the session's warnings.
+
 ### Tobii Pro — `tobii`
-`pip install tobii-research`. Connects to the first tracker found, or by `address`/`serial`.
-Records both eyes, validity, pupils and eye-origin distance. Calibration targets are drawn in the
-experiment window (`calibrate: true` on the device, or a `calibrate` component).
-The Pro SDK has no marker API, so markers are written into the next sample's `marker` column and
-into `events.jsonl`.
-*Status: written against the Tobii Pro SDK documentation; not yet run against a physical tracker.*
+
+**Setup**
+
+1. Install the tracker's driver / runtime and **Tobii Pro Eye Tracker Manager**; in Eye Tracker Manager, set up
+   the display (screen size and position relative to the tracker) and check the tracker sees your eyes. Close
+   Eye Tracker Manager before the session (only one program can calibrate at a time).
+2. Use Python 3.10 (64-bit) for EDGE and `pip install tobii-research`.
+3. `edge test-device study.yaml eyetracker` (or **Test this device**): it should say
+   `connected — model: Tobii Pro …, frequency: …` and `stream gaze: 600/s (nominal 600)`.
+
+```yaml
+settings: {window: {fullscreen: true, monitor: {width_cm: 53, distance_cm: 65}}}
+devices:
+  - id: eyetracker
+    type: tobii
+    calibrate: true           # calibrate before the first screen
+    options:
+      frequency: 600          # one the model offers; empty = the tracker's current setting
+      # serial: TPSP1-010109144931   # with more than one tracker; or address: tobii-prp://…
+      # license_file: my.lic         # trackers that need a license for the data EDGE uses
+      # eye: average                 # left | right | average: which eye drives gaze items
+      # external_signal: true        # Spectrum / Fusion: also record the TTL sync input
+```
+
+**What is recorded** (`streams/eyetracker.gaze.csv`, one row per sample): `device_time_stamp` (tracker clock, µs),
+`system_time_stamp` (this computer's clock, µs), `left_x/left_y` and `right_x/right_y` (fraction of the screen
+from its top-left corner), `left_valid`/`right_valid`, pupil diameter per eye in mm with its validity, eye
+distance (`left_origin_z`, mm), and `marker`. `streams/eyetracker.time_sync.csv` keeps the SDK's own clock
+synchronization packets, for redoing the alignment later.
+
+**Calibration.** `calibrate: true` on the device, or a **Calibrate** item where you want it (e.g. between
+blocks). EDGE shows a shrinking dot at each point (5 by default: centre and the four corners at 10 %; change
+with `calibration_points: [[0.5, 0.5], …]`), collects data with one retry per point (as Tobii recommends),
+then computes and applies the calibration. Esc stops it. The result (per point: samples used and error in px
+and degrees) is saved under `calibrations` in `session.json`, and the session log says how it went:
+
+* `eyetracker calibration: ok (5 of 5 points, mean error 0.42°)`
+* `eyetracker calibration: poor (4 of 5 points, mean error 1.9°): recalibrate …` — some points had no usable
+  data, or the mean error is above 1.5°. It becomes a warning of the session (shown with the results).
+* `partial … only one eye calibrated` — Tobii could only calibrate the left or the right eye.
+* `failed … no usable calibration` — nothing could be computed; the tracker keeps its previous calibration.
+
+The **Calibrate** item has the outputs `result` (ok, poor, partial, failed, aborted) and `mean_error` (degrees),
+so the flow can repeat a calibration until it is good (works the same with Gazepoint):
+
+```yaml
+routines:
+  calibration: {components: [{id: cal, type: calibrate}]}
+flow:
+  - loop: calibrating
+    repeats: 3                       # at most 3 tries
+    stop_if: "$cal.result == 'ok'"
+    children: [calibration]
+  - …
+```
+
+Degrees use `settings.window.monitor` (width and viewing distance): set them for your screen.
+
+**Accuracy.** Tobii specifies about 0.3–0.5° for its current Pro trackers under ideal conditions; real
+participants are usually worse, especially at the screen corners, with glasses, or when they move.
+
+**Timing.** The SDK maps the tracker's clock onto this computer's clock itself (with drift compensation); EDGE
+then maps that onto its master clock with round-trip probes of `get_system_time_stamp()`, repeated every few
+seconds, and fits drift. The aligned `time` column is when the eye was sampled, not when the data arrived.
+The gaze callback only stores the sample, so 1200 Hz doesn't slow the frame loop.
+
+**Troubleshooting**
+
+| message | what to do |
+|---|---|
+| `Tobii Pro SDK not installed: pip install tobii-research; … only installs on 64-bit Python 3.10` | install it in a Python 3.10 environment and run EDGE from there |
+| `no Tobii Pro eye tracker found …` | check the USB / network cable and power; open Eye Tracker Manager to see whether the tracker is found; consumer trackers (Eye Tracker 4C / 5 / 5L) are never found — they aren't supported by the Pro SDK |
+| `no Tobii eye tracker with serial … (found: …)` | the `serial` option doesn't match; use one of the serials listed |
+| `the Tobii Pro Spark can't sample at 120 Hz; it offers 60 Hz` | choose one of the listed frequencies |
+| `the Tobii eye tracker rejected the license (license_invalid_serial_number)` / `… needs a license: set license_file` | use the license file for this tracker's serial number (from Tobii) |
+| `could not start calibrating …; is Eye Tracker Manager or another program calibrating this tracker?` | close Eye Tracker Manager (or the other program) and run the calibration again |
+| `the Tobii eye tracker's connection was lost 12.3 s into the recording; the … gaze samples recorded until then are kept …` | the session goes on; check the cable and power. If the tracker comes back, recording continues by itself (`… came back …`), with a gap in the data |
+| `the Tobii SDK's buffer overflowed …: some samples were lost` | the computer was too busy: close other programs, or lower the frequency |
+
+*Status: verified against a protocol-exact simulator of the Tobii Pro SDK's Python module (tobii_research 2.1:
+same names, constants and data dictionaries, 60–1200 Hz) in `tests/test_eyetrackers_e2e.py`; not yet run on a
+physical Tobii tracker.*
 
 ### Gazepoint — `gazepoint`
-Start Gazepoint Control; EDGE connects to `127.0.0.1:4242`. Streams POG (fixation and best), pupils
-in pixels and mm, cursor and USER_DATA. Markers are stored in Gazepoint's own data file too.
-Calibration uses Gazepoint's calibration window.
-*Status: tested against a mock Open Gaze API server; not yet run against a physical GP3.*
+
+**Setup**
+
+1. Plug in the tracker (USB 3) and start **Gazepoint Control**; position the participant until both eyes are
+   tracked (the eye image shows green). Leave Gazepoint Control running for the whole session: it is the
+   server EDGE talks to (Open Gaze API, TCP port 4242). Gazepoint Analysis is not needed.
+2. Nothing to install in Python. If Gazepoint Control runs on another computer, set `host` to its address and
+   allow port 4242 in that computer's firewall.
+3. `edge test-device study.yaml eyetracker` (or **Test this device**): it should say
+   `connected — … product: GP3HD …`, `stream gaze: 150/s (nominal 150)` and `the test marker came back`.
+
+```yaml
+settings: {window: {fullscreen: true, monitor: {width_cm: 53, distance_cm: 65}}}
+devices:
+  - id: eyetracker
+    type: gazepoint
+    calibrate: true
+    options:
+      calibration_points: 9      # 5 or 9
+      # gaze_source: BPOG        # BPOG (average of both eyes) or FPOG (fixation filter) for gaze items
+      # host: 127.0.0.1          # Gazepoint Control on another computer: its address
+      # calibration_point_time: 1.5   # seconds per point (Gazepoint's own setting otherwise)
+```
+
+**What is recorded** (`streams/eyetracker.gaze.csv`, one row per Gazepoint record): `CNT`, `TIME`, `TIME_TICK`;
+fixation (`FPOGX/Y`, start, duration, id, valid), left eye (`LPOGX/Y/V`), right eye (`RPOGX/Y/V`) and best
+(`BPOGX/Y/V`, the average of the valid eyes) point of gaze — fractions of the screen from its top-left corner;
+pupils in the camera image (`LPD/RPD` in camera pixels, with scale and validity), eye positions in metres
+(`LEYEX…`, `LPUPILD`), pupil diameter in mm (`LPMM/RPMM`, when your Gazepoint Control version offers it),
+cursor, and `USER` (markers). Fields your Gazepoint Control doesn't offer stay empty (`edge test-device` lists them
+under `not_available`).
+
+**Markers** go into Gazepoint's `USER_DATA` field, so they are in Gazepoint's own records (and in any recording
+Gazepoint Analysis makes) as well as in EDGE's events. EDGE empties the field again as soon as a record carried
+the marker, so a marker marks the records where it happened, and two identical markers in a row stay two.
+`USER_DATA` holds one value: two markers sent before the next record (e.g. a picture's onset and a gaze area
+entered at the same flip) arrive together as `box_on|roi.enter`, like Tobii's `marker` column.
+
+**Calibration** uses Gazepoint Control's own calibration window on the participant's screen with EDGE's 5 or 9
+points (`calibration_points`). When it ends, EDGE asks for Gazepoint's summary (average error, valid points)
+and reports, as for Tobii: `eyetracker calibration: ok (9 of 9 points, mean error 0.6°)`, or `poor (7 of 9
+points …): recalibrate …`, or `failed … no usable calibration`, or `timeout_or_aborted` (no result within
+`calibration_timeout`, 60 s, or Esc). Poor and failed calibrations become warnings of the session. Gazepoint
+Control's window covers the experiment while it runs; Esc works when EDGE's window has the keyboard focus.
+
+**Accuracy.** Gazepoint specifies about 0.5–1° for the GP3 / GP3 HD under good conditions.
+
+**Timing.** EDGE uses Gazepoint's `TIME_TICK` (the CPU tick counter of the computer running Gazepoint Control,
+divided by `TIME_TICK_FREQUENCY`) as the device clock, because `TIME` restarts at every calibration; without
+`TIME_TICK` it uses `TIME` and joins it up across calibrations. The device clock is aligned to the master clock
+from the arrival times of the records (lower envelope, with drift).
+
+**Troubleshooting**
+
+| message | what to do |
+|---|---|
+| `cannot reach Gazepoint Control at 127.0.0.1:4242 (…). Is Gazepoint Control running …?` | start Gazepoint Control (and, on another computer, check `host` and the firewall) |
+| `something at …:4242 accepted the connection but does not answer like Gazepoint Control` | another program uses the port: check `port` |
+| `Gazepoint Control refused ENABLE_SEND_POG_BEST …` | a very old Gazepoint Control: update it |
+| `the connection to Gazepoint Control was lost 12.3 s into the recording (…); the … gaze samples recorded until then are kept, later markers are only in events.jsonl` | the session goes on without gaze; check that Gazepoint Control is still running and the USB cable is in. Gaze items stop reacting (no stale positions) |
+| `eyetracker calibration: poor …` / `failed …` | reposition the participant (60–65 cm, eyes centred in Gazepoint Control's eye image), check lighting and glasses, calibrate again |
+
+*Status: verified against a protocol-exact simulator of Gazepoint Control's Open Gaze API v2.0 server
+(`tests/fakes/gazepoint_server.py`, following Gazepoint's API document, including records split across TCP
+reads and the document's own CAL examples); not yet run on a physical GP3 / GP3 HD.*
 
 ### g.tec — `gtec`
 `mode: lsl` (default) records the stream from g.tec's LSL apps (Unicorn LSL, g.NEEDaccess LSL).
@@ -404,7 +557,7 @@ choices ("Add as trigger output", "Add as button box …").
 |---|---|---|
 | USB / serial ports | the operating system's list (pyserial) | Cedrus RB-x40, Lumina, StimTracker, c-pod (by the name the device reports: *probably*); Brain Products TriggerBox, Black Box ToolKit, Current Designs fORP, MindWare, a g.tec Unicorn on Bluetooth (by name); Arduino (USB vendor 2341, 2A03), Teensy (16C0:0483), Raspberry Pi Pico (2E8A), Adafruit (239A), adapters with an FTDI (0403), CH340 (1A86), Prolific (067B) or Silicon Labs (10C4) chip: EDGE asks what is behind them |
 | LSL streams | listening for their announcements (pylsl) | BioSemi, Brain Products (BrainAmp, LiveAmp, actiCHamp), g.tec (Unicorn, g.USBamp, g.Nautilus), OpenBCI, Muse, Tobii, Gazepoint, Pupil Labs; any EEG, gaze or marker stream by its type; channel names, units and rate come from the stream |
-| Eye trackers | Tobii Pro SDK (tobii_research); Gazepoint Control on this computer (127.0.0.1:4242) | `tobii` with its address, `gazepoint` |
+| Eye trackers | Tobii Pro SDK (tobii_research: model and serial number); Gazepoint Control on this computer (127.0.0.1:4242), asked for its product and serial number over the Open Gaze API (`GP3`, `GP3HD`; a port that is open but doesn't answer stays "probably") | `tobii` with its address, `gazepoint` |
 | Gamepads and joysticks | pyglet | a Gamepad item |
 | Microphones | sounddevice | a Voice recording item, or a voice key |
 | Monitors | pyglet | a second monitor: the participant's monitor setting |

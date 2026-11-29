@@ -67,9 +67,12 @@ markers were aligned. For publication-grade claims, measure your setup once with
 trigger loopback: no software can see the monitor's own input lag.
 
 **Which devices have been tested on real hardware?**
-LSL is tested for real; Gazepoint is tested against a protocol-level simulator. The Tobii, g.tec,
-MindWare, serial and parallel-port drivers follow the vendors' documentation but should be checked
-on your hardware before data collection (see [Devices](DEVICES.md)).
+LSL is tested for real. Gazepoint and Tobii Pro are verified end to end against protocol-exact
+simulators (Gazepoint's Open Gaze API server and the Tobii Pro SDK's Python module) but not yet on a
+physical tracker. The g.tec, MindWare, serial and parallel-port drivers follow the vendors'
+documentation. Check every device on your hardware before data collection (`edge test-device`, and
+see [Devices](DEVICES.md)). Consumer Tobii trackers (Eye Tracker 4C / 5 / 5L) can't be used: the Tobii
+Pro SDK doesn't support them.
 
 **Where is my data?**
 In `data/` next to the experiment, one folder per session (`<participant>_<session>_<experiment>_<date>`).
@@ -133,7 +136,7 @@ or set `settings.window.refresh_rate`, knowing that frame-exact timing is then n
 
 **"device 'X' failed to connect"**
 The device or its software isn't running. Gazepoint: start Gazepoint Control. Tobii: check Tobii Pro
-Eye Tracker Manager and `pip install tobii-research`. LSL: start the streaming app and check with
+Eye Tracker Manager and `pip install tobii-research` (it only installs on 64-bit Python 3.10). LSL: start the streaming app and check with
 `edge scan`. Mark devices that aren't essential with `required: false` so a session can continue
 without them.
 

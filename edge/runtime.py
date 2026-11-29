@@ -256,12 +256,22 @@ class Session:
                 self.log(f"[edge] calibrating {spec.id} ...")
                 res = dev.calibrate(self)
                 self.calibrations.append({"device": spec.id, "time": self.clock(), **res})
+                self.note_calibration(spec.id, res)
         for dev in self.devices.values():
             dev.start()
         self.marker("session_start", source="edge")
         self.t_session_start = self.clock()
         if self.monitor:
             self.monitor.start()
+
+    def note_calibration(self, device_id: str, res: dict[str, Any]) -> None:
+        """Say how an eye-tracker calibration went; a poor or failed one becomes a warning of the session."""
+        msg = res.get("message") or f"{device_id} calibration: {res.get('result')}"
+        if res.get("result") not in (None, "ok"):
+            self.log(f"[edge] WARNING {msg}")
+            self.warnings.append(msg)
+        else:
+            self.log(f"[edge] {msg}")
 
     def _connect_devices(self) -> None:
         sim_map = {"tobii": "sim_eyetracker", "gazepoint": "sim_eyetracker", "gtec": "sim_eeg",

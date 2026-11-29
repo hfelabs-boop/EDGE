@@ -497,7 +497,8 @@ Records (data columns `<id>.<name>`):
 
 | column | meaning | units |
 |---|---|---|
-| `result` | Result of this component |  |
+| `result` | Result of this component (ok, poor, partial, failed, aborted) |  |
+| `mean_error` | Mean calibration error of this component | deg |
 
 ### gaze_follow
 
