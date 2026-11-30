@@ -2219,10 +2219,20 @@ function renderTimeline() {
     const grid = h("div", {class: "tl-grid"});
     const ruler = h("div", {class: "tl-ruler", "aria-hidden": "true"}, h("span", {class: "tl-ruler-lbl"}));
     const ticks = h("div", {class: "ticks"});
-    const step = span > 12 ? 2 : span > 4 ? 1 : 0.5;
-    for (let t = 0; t <= span + 1e-9; t += step) {
-      const last = t + step > span + 1e-9;
-      ticks.append(h("span", {style: `left:${(t / span) * 100}%`}, (step < 1 ? t.toFixed(1) : String(t)) + (last ? " s" : "")));
+    // a tick every `step` seconds, thinned so the labels never touch at the timeline's current width
+    const css = getComputedStyle(el);
+    const labelW = parseFloat(css.getPropertyValue("--tl-label-w")) || 232;
+    const trackW = Math.max(120, (el.clientWidth || 900) - labelW - 32);
+    const step = [0.1, 0.2, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600].find((s) => (s / span) * trackW >= 56) || 600;
+    const label = (t) => step < 1 ? String(+t.toFixed(2)) : String(Math.round(t));
+    const n = Math.floor(span / step + 1e-9);
+    for (let i = 0; i <= n; i++) {
+      const t = i * step, last = i === n;
+      // the end of the screen always gets the last label; a tick too close to it gives way
+      if (last && span - t > 1e-9) {
+        if ((span - t) / span * trackW >= 56) ticks.append(h("span", {style: `left:${(t / span) * 100}%`}, label(t)));
+        ticks.append(h("span", {class: "end", style: "left:100%"}, label(span) + " s"));
+      } else ticks.append(h("span", {class: last ? "end" : "", style: `left:${(t / span) * 100}%`}, label(t) + (last ? " s" : "")));
     }
     ruler.append(ticks);
     const body = h("div", {class: "tl-body", role: "list", "aria-label": `Items on “${rid}”`});
@@ -2708,6 +2718,31 @@ function columnUse(n, cols) {
   for (const prop of ["stop_if", "select"]) if (n[prop] !== undefined) scan(typeof n[prop] === "string" && !isExpr(n[prop]) ? "$" + n[prop] : n[prop], {rid: null, id: n.loop, prop});
   return use;
 }
+/* Under a column's name: what uses it ("▸ stimulus · text"), or, when nothing does yet, a button that links it to a
+ * picture, text, sound or correct answer on a screen this list repeats (the link must be findable without hovering). */
+const COLUMN_TARGET_PROPS = ["text", "image", "sound", "file", "movie", "correct", "color", "fill", "keys", "ori", "pos", "size", "duration"];
+function columnUseLabel(n, col, u) {
+  if (u.length) return h("div", {class: "le-use"}, `▸ ${u[0].id} · ${u[0].prop}${u.length > 1 ? ` +${u.length - 1}` : ""}`);
+  const screens = routinesInside(n), targets = [];
+  for (const rid of screens) for (const c of S.exp.routines[rid]?.components || []) {
+    const props = S.schema?.components?.[c.type]?.props || {};
+    const ps = COLUMN_TARGET_PROPS.filter((k) => props[k] && !["expr", "code", "bool", "survey"].includes(props[k].type || "str"));
+    if (ps.length) targets.push({rid, c, ps});
+  }
+  if (!targets.length) return h("div", {class: "le-use unused"}, "(not used: for analysis)");
+  const word = (k, type) => ((typeof inspPropWords === "function" ? inspPropWords(k, type).label : null) || k).toLowerCase();
+  const link = (c, k) => {
+    if (!bEditable()) return;
+    c[k] = "$" + col;
+    commit(`Use “${col}” for the ${word(k, c.type)} of “${c.id}”`);
+    toast(`“${c.id}” now takes its ${word(k, c.type)} from the column “${col}”: a new value on each trial.`);
+  };
+  return h("button", {type: "button", class: "le-use unused le-link", title: "Nothing on the screens uses this column yet: it is only saved with the data. Click to show it on a screen.",
+    onclick: (e) => ui.menu(e.currentTarget, [{head: `Use “${col}” for…`},
+      ...targets.map(({rid, c, ps}) => ({label: `${c.id} (${friendlyName(c.type)}${screens.length > 1 ? ` on “${rid}”` : ""})`, icon: typeIcon(c.type),
+        items: ps.map((k) => ({label: cap(word(k, c.type)), run: () => link(c, k)}))}))])},
+  "Not used yet: link it…");
+}
 function knownNames(rid) {
   const out = new Set(["True", "False", "None", "t", "frame", "trial", "participant", "session", "rng", "random"]);
   for (const k of Object.keys(S.exp.variables || {})) out.add(k);
@@ -2843,7 +2878,7 @@ function tableEditor(n, path) {
     headRow.append(h("th", {scope: "col", class: BUILD.listColumn === col ? "hl" : null},
       h("button", {type: "button", class: "le-colname", "data-fkey": "col:" + col, title: "Rename, insert or delete this column", onclick: (e) => columnMenu(e.currentTarget, n, col, ci)},
         h("span", {class: "mono"}, col), icon("chev-down")),
-      h("div", {class: "le-use" + (u.length ? "" : " unused")}, u.length ? `▸ ${u[0].id} · ${u[0].prop}${u.length > 1 ? ` +${u.length - 1}` : ""}` : "(not used: for analysis)")));
+      columnUseLabel(n, col, u)));
   });
   headRow.append(h("th", {class: "le-addcol"}, iconBtn("plus", "Add a column", () => addListColumn(n, cols.length), "btn ghost icon sm", ro ? {disabled: ""} : {})));
   const tbody = h("tbody", {});
@@ -3083,7 +3118,7 @@ function fileListView(n, path) {
     const colour = colourColumns(use);
     const table = h("table", {class: "grid le-grid ro", "aria-label": `Rows of ${file}`},
       h("thead", {}, h("tr", {}, h("th", {class: "le-num"}, "#"), cols.map((c) => h("th", {class: BUILD.listColumn === c ? "hl" : null}, h("span", {class: "mono"}, c),
-        h("div", {class: "le-use" + ((use[c] || []).length ? "" : " unused")}, (use[c] || []).length ? `▸ ${use[c][0].id} · ${use[c][0].prop}` : "(not used: for analysis)"))))),
+        columnUseLabel(n, c, use[c] || []))))),
       h("tbody", {}, rows.map((r, i) => h("tr", {}, h("th", {class: "le-num", scope: "row"}, String(i + 1)), cols.map((c) => h("td", {}, cellDisplay(r[c], colour.has(c))))))));
     out.push(h("div", {class: "le-gridwrap"}, table), h("p", {class: "t-caption"}, `Read-only: the rows come from the file.${rows.length >= 500 ? " Showing the first 500." : ""}`),
       ...listWarnings(n, cols));

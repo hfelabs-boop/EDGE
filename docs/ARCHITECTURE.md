@@ -58,6 +58,7 @@ edge/
   studyday.py       running a study day: participant queue, session notes, the day's run log, pause/stop with a reason
   quality.py        live signal quality: EEG channels (RMS, line noise, flat, saturated, impedance), eye-tracker validity
   pitfalls.py       static checks for experiments that look fine but time or run wrong
+  mediapaths.py     where a picture/sound/video name is: a bare name is also looked up in images/, sounds/, videos/
   preflight.py      go / no-go before collecting data (`edge preflight`)
   reproduce.py      lock a piloted experiment and verify nothing changed since (`edge lock`, `edge verify`)
   syscheck.py       computer check (`edge doctor`): the known causes of bad timing and lost responses

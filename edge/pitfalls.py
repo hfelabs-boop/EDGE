@@ -3,7 +3,9 @@
 * a duration that is not a whole number of screen frames (it gets rounded to the frame before or after)
 * compressed audio (MP3, AAC, OGG) for timed sounds: encoders put silence at the start, decoders add delay
 * absolute file paths: the experiment breaks on another computer and in bundles
-* picture / sound / page files that don't exist, including every file named in a trial list
+* picture / sound / page files that don't exist, including every file named in a trial list (a bare name is also
+  looked up in images/, sounds/ and videos/, as the runtime does: edge.mediapaths), and empty trial-list cells for a
+  picture or video
 """
 
 from __future__ import annotations
@@ -216,17 +218,19 @@ def _column_values(exp, loops: list, col: str) -> list[Any] | None:
 
 
 def _near(base: Path, rel: str) -> str:
-    """A similarly named existing file, for 'did you mean'."""
+    """A similarly named existing file, for 'did you mean': in the name's own folder, then in the media folders."""
+    from .mediapaths import MEDIA_FOLDERS
     p = base / rel
-    folder = p.parent if p.parent.is_dir() else base
-    try:
-        names = os.listdir(folder)
-    except OSError:
-        return ""
-    m = difflib.get_close_matches(p.name, names, 1, 0.6)
-    if not m:
-        return ""
-    return str((folder / m[0]).relative_to(base)) if folder.is_relative_to(base) else m[0]
+    folders = [p.parent if p.parent.is_dir() else base] + [base / d for d in MEDIA_FOLDERS]
+    for folder in dict.fromkeys(folders):
+        try:
+            names = os.listdir(folder)
+        except OSError:
+            continue
+        m = difflib.get_close_matches(p.name, names, 1, 0.6)
+        if m:
+            return (folder / m[0]).relative_to(base).as_posix() if folder.is_relative_to(base) else m[0]
+    return ""
 
 
 def file_issues(exp) -> list:
@@ -255,6 +259,15 @@ def file_issues(exp) -> list:
                 files = [str(x) for x in vals if isinstance(x, str) and x.strip()]
                 if c.type == "sound" and not files:
                     continue
+                # an empty cell shows no picture / plays nothing on that trial (a picture and a video are required)
+                empty = sum(1 for x in vals if x is None or (isinstance(x, str) and not x.strip()))
+                # (a component shown only sometimes, `if:`, may leave the cells of its other trials empty)
+                if empty and c.type != "html" and not c.only_if and not c.start_if:
+                    what = {"image": "picture", "sound": "sound", "movie": "video"}[c.type]
+                    out.append(Issue("error", where, f"{empty} of {len(vals)} rows of trial-list column '{src}' "
+                                     f"{'is' if empty == 1 else 'are'} empty: on those trials there is no {what} to "
+                                     f"{'play' if c.type == 'sound' else 'show'}",
+                                     hint=f"fill in a file name in every row of '{src}', or remove the rows"))
                 out += _file_list_issues(Issue, base, where, files, c.type, f"trial-list column '{src}'")
             elif isinstance(v, str) and v:
                 if c.type == "html":
@@ -264,14 +277,22 @@ def file_issues(exp) -> list:
 
 
 def _file_list_issues(Issue, base: Path, where: str, files: Iterable[str], ctype: str, column: str | None) -> list:
+    from .mediapaths import find_media
     out = []
     files = list(dict.fromkeys(files))
+    found = {f: find_media(base, f) for f in files}         # where the runtime looks (a bare name: images/, sounds/ …)
+    ambiguous = [f for f in files if not found[f][0].exists() and len(found[f][1]) > 1]
+    if ambiguous:
+        f = ambiguous[0]
+        out.append(Issue("error", where, f"'{f}' is in more than one folder ({', '.join(found[f][1])}): EDGE can't tell "
+                         f"which one to use{f', and {len(ambiguous) - 1} more name(s) like it' if len(ambiguous) > 1 else ''}",
+                         hint=f"write the folder too, e.g. {found[f][1][0]}"))
     absolute = [f for f in files if Path(f).is_absolute() or (len(f) > 1 and f[1] == ":")]
     if absolute:
         out.append(Issue("warning", where, f"absolute path{'s' if len(absolute) > 1 else ''} ({absolute[0]}"
                          f"{' …' if len(absolute) > 1 else ''}): the experiment will break on another computer and in a bundle",
                          hint="put the file in a folder next to the experiment (e.g. images/, sounds/) and use a relative path"))
-    missing = [f for f in files if not ((base / f) if not Path(f).is_absolute() else Path(f)).exists()]
+    missing = [f for f in files if not found[f][0].exists() and f not in ambiguous]
     if missing:
         what = {"image": "picture", "sound": "sound file", "movie": "video"}.get(ctype, "file")
         near = _near(base, missing[0])
@@ -280,7 +301,7 @@ def _file_list_issues(Issue, base: Path, where: str, files: Iterable[str], ctype
         out.append(Issue("error", where, msg, hint=f"did you mean {near}?" if near else
                          "file names are relative to the experiment's folder; check the spelling and the extension"))
     if ctype == "image":
-        broken = [f for f in files if not _is_picture((base / f) if not Path(f).is_absolute() else Path(f))]
+        broken = [f for f in files if found[f][0].exists() and not _is_picture(found[f][0])]
         if broken:
             out.append(Issue("error", where, f"{broken[0]} is not a readable picture"
                              + (f" (and {len(broken) - 1} more)" if len(broken) > 1 else "")
@@ -288,7 +309,7 @@ def _file_list_issues(Issue, base: Path, where: str, files: Iterable[str], ctype
                              hint="open it in an image viewer; save it again as PNG or JPEG"))
         big = []
         for f in files:
-            fp = (base / f) if not Path(f).is_absolute() else Path(f)
+            fp = found[f][0]
             try:
                 size = fp.stat().st_size
             except OSError:

@@ -1124,6 +1124,9 @@ def make_handler(app: BuilderApp):
                     return self._send(200, p.read_bytes(), ctype, sandbox=ctype in ACTIVE_CONTENT)
                 if u.path == "/api/file":
                     p = app.safe_path(q["path"])
+                    if not p.is_file():          # a bare picture/sound name: the runtime also looks in images/, sounds/ …
+                        from ..mediapaths import media_path
+                        p = media_path(p.parent, p.name)
                     if not p.is_file():
                         return self._json({"error": f"file not found: {q['path']}"}, 404)
                     if q.get("download"):

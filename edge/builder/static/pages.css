@@ -44,7 +44,7 @@ button.insp-name:focus-visible { outline: 2px solid var(--focus-ring); outline-o
 .field.nolabel > .ctl-row { display: flex; align-items: flex-start; gap: var(--sp-2); }
 .field.nolabel > .ctl-row > :first-child { flex: 1; min-width: 0; }
 .field.nolabel > .ctl-row > .srcbtn { margin-top: 4px; margin-left: 0; }
-body.mode-simple .field.nolabel:not(:hover):not(:focus-within) .srcbtn.fixed { opacity: 0; }
+body.mode-simple .field.nolabel:not(:hover):not(:focus-within) .srcbtn.fixed:not(.in-list) { opacity: 0; }
 .insp-proposed-note { margin: var(--sp-5) var(--insp-pad) 0; }
 /* field rows */
 #inspector .field, .settings-dialog .field { margin-bottom: var(--sp-5); min-width: 0; }
@@ -65,7 +65,8 @@ body.mode-simple .field.nolabel:not(:hover):not(:focus-within) .srcbtn.fixed { o
 textarea.input { font: inherit; line-height: var(--lh-body); }
 textarea.input.mono, textarea.input.expr { font-family: var(--font-mono); font-size: 12.5px; line-height: 18px; }
 input.input.mono { font-family: var(--font-mono); font-size: 13px; }
-/* the value-source token: hidden in Simple while the value is the same on every trial, until hover or focus */
+/* the value-source token: hidden in Simple while the value is the same on every trial, until hover or focus;
+   on a screen a trial list repeats it always shows (.in-list), since linking a property to a column is the central step there */
 .srcbtn { flex: none; }
 .srcbtn .src-compact { display: none; }
 /* beside a control (position, size…) "Same on every trial" would squeeze the inputs: an icon with the words as its tooltip */
@@ -75,7 +76,9 @@ input.input.mono { font-family: var(--font-mono); font-size: 13px; }
 .srcbtn .ic { width: 14px; height: 14px; }
 .srcbtn.column { color: var(--loop); }
 .srcbtn.formula { color: var(--accent-text); }
-body.mode-simple .field:not(:hover):not(:focus-within) > .lbl-row > .srcbtn.fixed { opacity: 0; }
+.srcbtn.in-list.fixed { color: var(--text-2); }
+.srcbtn .src-chev { width: 12px; height: 12px; margin-left: -2px; }
+body.mode-simple .field:not(:hover):not(:focus-within) > .lbl-row > .srcbtn.fixed:not(.in-list) { opacity: 0; }
 .srcbtn:focus-visible { opacity: 1 !important; }
 .srcbtn[disabled] { cursor: default; }
 /* the bound-column chip */

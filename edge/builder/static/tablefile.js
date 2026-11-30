@@ -104,7 +104,7 @@ function ftGrid(n, file) {
     head.append(h("th", {scope: "col", class: BUILD.listColumn === col ? "hl" : ""},
       h("button", {type: "button", class: "le-colname", "data-fkey": "ftcol:" + ci, title: "Rename, insert, move or delete this column", onclick: (e) => ftColumnMenu(e.currentTarget, ci)},
         h("span", {class: "mono"}, col || "(no name)"), icon("chev-down")),
-      h("div", {class: "le-use" + (u.length ? "" : " unused")}, u.length ? `▸ ${u[0].id} · ${u[0].prop}${u.length > 1 ? ` +${u.length - 1}` : ""}` : "(not used: for analysis)")));
+      columnUseLabel(n, col, u)));
   });
   head.append(h("th", {class: "le-addcol"}, iconBtn("plus", "Add a column", () => ftAddColumn(cols.length), "btn ghost icon sm", ro ? {disabled: ""} : {})));
   const body = h("tbody", {});

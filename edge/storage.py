@@ -523,7 +523,7 @@ def referenced_files(doc: dict[str, Any], base_dir: Path | None = None) -> set[s
                 continue
             for k, meta in cls.all_props().items():
                 if meta.get("type") in FILE_PROP_TYPES and literal(c.get(k)) and not _is_number(c.get(k)):
-                    out.add(c[k])
+                    out.add(_in_media_folder(base_dir, c[k]))
             if c.get("type") == "survey":       # images / media / drill-down files used by survey questions
                 try:
                     from .survey import media_files
@@ -569,6 +569,7 @@ def referenced_files(doc: dict[str, Any], base_dir: Path | None = None) -> set[s
             for row in rows:
                 for v in row.values():
                     if literal(v) and "." in v and len(v) < 260 and not _is_number(v):
+                        v = _in_media_folder(base_dir, v)
                         fp = Path(base_dir) / v
                         try:
                             if fp.is_file() and Path(base_dir).resolve() in fp.resolve().parents:
@@ -576,6 +577,15 @@ def referenced_files(doc: dict[str, Any], base_dir: Path | None = None) -> set[s
                         except OSError:
                             continue
     return out
+
+
+def _in_media_folder(base_dir: Path | None, name: str) -> str:
+    """A bare picture/sound/video name the runtime finds in images/, sounds/ or videos/: that file's relative path."""
+    if base_dir is None:
+        return name
+    from .mediapaths import find_media
+    p, cands = find_media(base_dir, name)
+    return cands[0] if len(cands) == 1 and p == Path(base_dir) / cands[0] else name
 
 
 def _is_number(v: Any) -> bool:

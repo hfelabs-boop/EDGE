@@ -268,6 +268,8 @@ button.chip { cursor: pointer; }
 .timeline .tl-ruler { height: 24px; font: 12px var(--font-mono); color: var(--text-3); position: sticky; top: 0; background: var(--surface-1); z-index: 1; }
 .timeline .tl-ruler .ticks { position: relative; border-bottom: 1px solid var(--border-subtle); margin-right: var(--sp-8); }
 .timeline .tl-ruler .ticks span { position: absolute; bottom: 4px; transform: translateX(-50%); white-space: nowrap; }
+.timeline .tl-ruler .ticks span:first-child { transform: none; }
+.timeline .tl-ruler .ticks span.end { transform: translateX(-100%); }
 .timeline .tl-row { height: var(--tl-row-h); align-items: center; }
 .timeline .tl-row:hover { background: var(--surface-2); }
 .timeline .tl-row.sel { background: var(--accent-subtle); }

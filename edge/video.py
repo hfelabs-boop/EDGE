@@ -451,9 +451,8 @@ class HeadlessMovie:
     def __init__(self, backend: Any, props: dict[str, Any]):
         self.backend = backend
         self.props = dict(props)
-        path = Path(str(props.get("movie") or ""))
-        if not path.is_absolute():
-            path = Path(getattr(backend, "base_dir", ".")) / path
+        from .mediapaths import media_path
+        path = media_path(getattr(backend, "base_dir", "."), str(props.get("movie") or ""))
         self.path = path
         self.info = video_info(path) if path.is_file() else {"error": "file not found"}
         self.vt = 0.0

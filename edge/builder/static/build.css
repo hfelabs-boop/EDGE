@@ -287,7 +287,8 @@ body.proposal #flow .ins-item, body.proposal #flowstrip .ins { visibility: hidde
 .timeline .tl-playhead { z-index: 2; }
 .timeline .tl-empty { display: flex; gap: var(--sp-5); align-items: center; padding: var(--sp-5) var(--sp-6); color: var(--text-2); }
 .timeline .tl-rules { display: flex; align-items: center; gap: var(--sp-4); padding: var(--sp-3) var(--sp-6); margin-top: var(--sp-3); border-top: 1px solid var(--border-subtle);
-  color: var(--text-2); font-size: var(--fs-small); }
+  color: var(--text-2); font-size: var(--fs-small);
+  position: sticky; bottom: calc(-1 * var(--sp-4)); z-index: 3; background: var(--surface-1); }   /* stays in sight on short windows; the bars scroll under it */
 .timeline .tl-rules > .ic { color: var(--cat-logic); }
 .timeline .empty { flex: 1; }
 
@@ -317,6 +318,8 @@ body.proposal #flow .ins-item, body.proposal #flowstrip .ins { visibility: hidde
 .le-colname .ic { width: 14px; height: 14px; color: var(--text-3); }
 .le-use { font-size: var(--fs-caption); line-height: var(--lh-caption); font-weight: var(--fw-medium); color: var(--loop); margin-top: 2px; white-space: nowrap; }
 .le-use.unused { color: var(--text-3); font-weight: var(--fw-regular); }
+.le-use.le-link { display: block; padding: 0; border: 0; background: none; font-family: inherit; cursor: pointer; color: var(--accent-text); text-decoration: underline dotted; text-underline-offset: 2px; }
+.le-use.le-link:hover { text-decoration-style: solid; }
 .le-rowbtn { width: 100%; padding: 0; margin: 0; border: 0; background: none; color: inherit; font: inherit; text-align: right; cursor: pointer; }
 .le-rowbtn:hover { color: var(--text-1); text-decoration: underline; }
 .le-blank { display: inline-block; min-width: 1px; }
