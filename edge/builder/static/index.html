@@ -101,7 +101,7 @@
      </div>
      <div id="view-list" class="view" hidden><div id="list-editor"></div></div>
      <div id="view-diagram" class="view" hidden><div id="diagram"></div></div>
-     <div id="view-source" class="view" hidden><textarea id="yaml" spellcheck="false" aria-label="YAML source"></textarea><div class="source-actions"><button id="btn-apply-yaml" class="btn">Apply YAML</button></div></div>
+     <div id="view-source" class="view" hidden><textarea id="yaml" spellcheck="false" aria-label="YAML source" aria-describedby="yaml-state yaml-error"></textarea><div id="yaml-error" class="code-error" role="alert" hidden></div><div class="source-actions"><span id="yaml-state" class="t-small t-2" aria-live="polite"></span><button id="btn-discard-yaml" class="btn ghost" hidden>Discard my changes</button><button id="btn-apply-yaml" class="btn">Apply YAML</button></div></div>
     </div>
    </section>
    <aside id="inspector" aria-label="Properties"><div id="props-title" class="insp-head"></div><div id="props"></div><div id="props-foot" class="insp-foot"></div></aside>

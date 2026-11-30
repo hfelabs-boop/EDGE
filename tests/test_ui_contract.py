@@ -325,7 +325,7 @@ def test_tested_and_tried_are_restored_with_their_time():
 
 
 def test_save_a_copy_takes_its_files_and_is_checked_again():
-    save = _fn(_src("app.js"), "save")
+    save = _fn(_src("app.js"), "saveNow")
     assert "&copy_from=" in save and "if (newPath) validate();" in save and "S.exp.name = slug" in save
 
 

@@ -136,6 +136,12 @@ function dayTime(d) {
   const today = new Date().toDateString() === d.toDateString();
   return today ? `today ${clock(d)}` : `${d.getDate()} ${d.toLocaleString("en", {month: "short"})} ${clock(d)}`;
 }
+function dayTimeSec(d) {       // History: versions saved a few seconds apart can be told apart
+  d = d instanceof Date ? d : new Date(d);
+  if (isNaN(d)) return "";
+  const t = d.toTimeString().slice(0, 8);
+  return new Date().toDateString() === d.toDateString() ? `today ${t}` : `${d.getDate()} ${d.toLocaleString("en", {month: "short"})} ${t}`;
+}
 function ago(d) {
   d = d instanceof Date ? d : new Date(d);
   if (isNaN(d)) return "";
@@ -166,13 +172,16 @@ function commit(labelOrRender = true, render = true) {
   if (S.history.length > 200) { S.history.shift(); S.historyLabels.shift(); }
   S.future = []; S.futureLabels = [];
   S._snapshot = JSON.stringify(S.exp); S.rev = (S.rev || 0) + 1;
-  setDirty(true);
-  saveDraft();
+  setDirty(changedSinceSave());
+  if (S.dirty) saveDraft(); else clearDraft();
   if (render) renderAll();
   scheduleValidate();
   EDGE.emit("doc:changed", {label});
 }
-const draftKey = () => "edge.draft." + (S.path || "untitled");
+/* Unsaved = different from what was last saved or loaded: undoing back to the saved version is not a change. */
+const changedSinceSave = () => !S.path || S._savedSnap == null || S._snapshot !== S._savedSnap;
+const draftKey = (path = S.path) => "edge.draft." + (path || "untitled");
+const hasDraft = (path) => { try { return !!localStorage.getItem(draftKey(path)); } catch { return false; } };
 function saveDraft() {
   if (S.noDoc) return;
   try { localStorage.setItem(draftKey(), JSON.stringify({doc: S.exp, base: S.fingerprint || "", time: new Date().toISOString()})); } catch {}
@@ -185,7 +194,8 @@ function undo() {
   S.future.push(S._snapshot); S.futureLabels.push(S.historyLabels.pop() ?? null);
   const steps = typeof flowNodeKeys === "function" ? flowNodeKeys() : null;
   S._snapshot = S.history.pop(); S.rev = (S.rev || 0) + 1;
-  S.exp = JSON.parse(S._snapshot); fixSelection(); setDirty(true);
+  S.exp = JSON.parse(S._snapshot); fixSelection(); setDirty(changedSinceSave());
+  if (S.dirty) saveDraft(); else clearDraft();
   if (steps) focusChangedStep(steps);
   renderAll(); scheduleValidate();
   ui.announce(`Undid: ${label}`);
@@ -197,7 +207,8 @@ function redo() {
   S.history.push(S._snapshot); S.historyLabels.push(S.futureLabels.pop() ?? null);
   const steps = typeof flowNodeKeys === "function" ? flowNodeKeys() : null;
   S._snapshot = S.future.pop(); S.rev = (S.rev || 0) + 1;
-  S.exp = JSON.parse(S._snapshot); fixSelection(); setDirty(true);
+  S.exp = JSON.parse(S._snapshot); fixSelection(); setDirty(changedSinceSave());
+  if (S.dirty) saveDraft(); else clearDraft();
   if (steps) focusChangedStep(steps);
   renderAll(); scheduleValidate();
   ui.announce(`Redid: ${label}`);
@@ -252,6 +263,23 @@ function setDirty(d) {
   S.dirty = d;
   if (!d) S.savedTime = new Date();
   setSaveState(S._saveState === "error" && d ? "error" : null);
+  if (d) scheduleAutosave(); else clearTimeout(_autoT);
+}
+/* Automatic saving (U-03): a moment after the last change, through save() like Ctrl+S, so History and the
+ * backups work as before. Not for an experiment without a name yet, an assistant preview, or while a save of a
+ * version changed elsewhere waits for the researcher's choice. Off in ⋯ › Preferences › Saving. */
+const AUTOSAVE_MS = 1500;
+let _autoT = null;
+const autosaveOn = () => EDGE.prefs.get("autosave", true) !== false;
+const canAutosave = () => autosaveOn() && S.dirty && !!S.path && !S.noDoc && !S.proposal && !(S._autoBlocked && S._autoBlocked === S.fingerprint);
+function scheduleAutosave(ms = AUTOSAVE_MS) {
+  clearTimeout(_autoT);
+  if (canAutosave()) _autoT = setTimeout(autosave, ms);
+}
+async function autosave() {
+  clearTimeout(_autoT);
+  if (!canAutosave()) return true;
+  return await save(false, {auto: true});
 }
 function setSaveState(state = null) {
   S._saveState = state;
@@ -265,7 +293,8 @@ function setSaveState(state = null) {
   b.classList.toggle("saving", state === "saving");
   const blocked = !!S.proposal;
   b.setAttribute("aria-disabled", blocked ? "true" : "false");
-  const tip = blocked ? "Apply or discard the assistant's changes first" : d ? `Save your changes (${MOD}+S)` : fresh ? `Save this experiment (${MOD}+S)` : `All changes saved (${MOD}+S saves again)`;
+  const auto = autosaveOn() && !!S.path && !(S._autoBlocked && S._autoBlocked === S.fingerprint);      // not while a version changed elsewhere waits
+  const tip = blocked ? "Apply or discard the assistant's changes first" : d ? (auto && state !== "error" ? `Saving in a moment (${MOD}+S saves now)` : `Save your changes (${MOD}+S)`) : fresh ? `Save this experiment (${MOD}+S)` : auto ? `All changes are saved automatically (${MOD}+S saves again)` : `All changes saved (${MOD}+S saves again)`;
   b.dataset.tip = tip;
   b.setAttribute("aria-label", `${word}. ${tip}`);
   const ic = b.querySelector(":scope > svg.ic");
@@ -369,7 +398,7 @@ async function loadPlaceholder() {
 }
 
 async function refreshFiles() {
-  try { const r = await api("/api/files?status=1"); S.files = r.files; S.root = r.root || S.root; S.appVersion = r.version || S.appVersion; S.appBuilt = r.built || S.appBuilt; S.pageBase = r.page_base || S.pageBase; }
+  try { const r = await api("/api/files?status=1"); S.files = r.files; S.unreadable = r.unreadable || []; S.root = r.root || S.root; S.appVersion = r.version || S.appVersion; S.appBuilt = r.built || S.appBuilt; S.pageBase = r.page_base || S.pageBase; }
   catch { try { const r = await api("/api/files"); S.files = r.files; S.root = r.root || S.root; S.appVersion = r.version || S.appVersion; S.pageBase = r.page_base || S.pageBase; } catch { S.files = S.files || []; } }
   return S.files;
 }
@@ -387,6 +416,8 @@ function loadDoc(exp, path, fp = null, opts = {}) {
   }
   S.exp = normalize(exp); S.history = []; S.future = []; S.historyLabels = []; S.futureLabels = [];
   S._snapshot = JSON.stringify(S.exp); S.rev = (S.rev || 0) + 1;
+  S._savedSnap = opts.placeholder ? null : S._snapshot; S._autoBlocked = null;
+  if (!samePath) S.yamlDraft = null;      // text typed in the YAML view belongs to its experiment
   if (!samePath) {               // document-scoped state resets when another document loads (§2.9)
     S.tested = null; S.strict = false; S.rowIndex = 0; S.previewT = 0; S.triedAt = null; S.lastResults = null; S.deviceTests = {};
     $("#tab-results")?.replaceChildren();
@@ -430,7 +461,7 @@ function showDraftAlert(draft) {
       S.history.push(S._snapshot); S.historyLabels.push("Restore unsaved changes"); S.future = []; S.futureLabels = [];
       S.exp = normalize(draft.doc); S._snapshot = JSON.stringify(S.exp); S.rev = (S.rev || 0) + 1; fixSelection();
       setDirty(true); saveDraft(); renderAll(); scheduleValidate();
-      toast("Restored your unsaved changes. Save to keep them.");
+      toast(autosaveOn() && S.path ? "Restored your unsaved changes." : "Restored your unsaved changes. Save to keep them.");
       EDGE.emit("doc:changed", {label: "Restore unsaved changes"});
     }},
     {label: "Discard", run: () => { clearAlert("draft"); clearDraft(); }},
@@ -440,7 +471,7 @@ function showDraftAlert(draft) {
 /* Name a new experiment: typed freely, saved as <slug>/<slug>.yaml, unique in this folder. → slug or null */
 async function askExperimentName({title = "Name this experiment", ok = "Create", suggest = "", help} = {}) {
   let taken = new Set();
-  try { taken = new Set((await refreshFiles()).map((f) => f.path)); } catch { /* keep going */ }
+  try { taken = new Set([...(await refreshFiles()), ...(S.unreadable || [])].map((f) => f.path)); } catch { /* keep going */ }
   const unique = (v) => { const base = ui.slug(v); if (!base) return ""; let s = base, n = 2; while (taken.has(`${s}/${s}.yaml`)) s = `${base}_${n++}`; return s; };
   const name = await ui.prompt({title, label: "Name", value: suggest || "", placeholder: "e.g. Stroop task",
     help: help || `It gets its own folder${S.root ? ` in ${shortRoot()}` : ""}, with its pictures, sounds and data.`,
@@ -493,8 +524,19 @@ async function flushPendingEdits() {
     if (back && back.focus) { back.focus({preventScroll: true}); try { if (start != null) back.setSelectionRange(start, end); } catch { /* not a text field */ } }
   } else await nextTick();
 }
+/* One save at a time: a save asked for while another is on its way (an automatic one) waits for it. */
+let _saving = null;
 async function save(asNew = false, opts = {}) {
-  await flushPendingEdits();
+  while (_saving) { try { await _saving; } catch { /* its own error was shown */ } }
+  if (opts.auto && !canAutosave()) return !S.dirty;        // saved by hand meanwhile, or no longer possible
+  if (!opts.auto) clearTimeout(_autoT);
+  const run = saveNow(asNew, opts);
+  _saving = run;
+  try { return await run; } finally { if (_saving === run) _saving = null; }
+}
+async function saveNow(asNew = false, opts = {}) {
+  const auto = !!opts.auto;
+  if (!auto) await flushPendingEdits();      // an automatic save never takes the focus out of a field being typed in
   if (S.proposal) { toast("Apply or discard the assistant's changes first"); return false; }
   if (S.noDoc) return false;
   let path = S.path;
@@ -512,13 +554,21 @@ async function save(asNew = false, opts = {}) {
   const newPath = path !== S.path;
   const copyFrom = asNew && S.path && newPath ? S.path : null;
   const fp = newPath ? "" : (S.fingerprint || "");
-  const label = encodeURIComponent(opts.label || S.saveLabel || "Saved by you");
+  const label = encodeURIComponent(opts.label || S.saveLabel || (auto ? "autosave" : "Saved by you"));
+  const wasError = S._saveState === "error";
   setSaveState("saving");
   let r, rev0 = S.rev;                      // an edit made while the request is on its way stays unsaved
+  let sent = JSON.stringify(S.exp);
   try {
-    r = await api(`/api/experiment?path=${encodeURIComponent(path)}&fingerprint=${fp}&label=${label}${newPath ? "&new=1" : ""}${copyFrom ? `&copy_from=${encodeURIComponent(copyFrom)}` : ""}`, S.exp);
+    r = await api(`/api/experiment?path=${encodeURIComponent(path)}&fingerprint=${fp}&label=${label}${newPath ? "&new=1" : ""}${copyFrom ? `&copy_from=${encodeURIComponent(copyFrom)}` : ""}${auto ? "&auto=1" : ""}`, S.exp);
   } catch (e) {
     if (copyFrom) S.exp.name = nameBefore;
+    if (auto && e.status === 409) {         // changed elsewhere: no dialog while the researcher works; the strip asks
+      S._autoBlocked = S.fingerprint; setSaveState(); pollExternalChanges(); return false;
+    }
+    if (auto && e.status !== 409) {         // the pill says "Not saved: try again"; a toast only the first time
+      setSaveState("error"); if (!wasError) toast(`Not saved: ${e.message}`, {tone: "danger", ms: 8000}); return false;
+    }
     if (e.status === 409 && newPath) {      // never replace another experiment by saving under its name
       setSaveState(); toast(`There is already an experiment at ${path}: save it under another name.`, {tone: "warning", ms: 8000}); return false;
     }
@@ -529,17 +579,25 @@ async function save(asNew = false, opts = {}) {
       buttons: [{label: "Cancel", value: null, left: true, kind: "ghost"}, {label: "Load the other version", value: "theirs"}, {label: "Keep my version", value: "mine", kind: "primary"}]});
     if (choice === "theirs") { setSaveState(); await openFile(path, {silent: true, keepSelection: true}); clearAlert("external"); toast("Loaded the other version"); return false; }
     if (choice !== "mine") { setSaveState(); return false; }
-    rev0 = S.rev;
+    rev0 = S.rev; sent = JSON.stringify(S.exp);
     try { r = await api(`/api/experiment?path=${encodeURIComponent(path)}&force=1&label=${label}`, S.exp); }
     catch (e2) { setSaveState("error"); toast(`Not saved: ${e2.message}`, {tone: "danger", ms: 8000}); return false; }
   }
   if (newPath) clearDraft();
-  S.path = path; S.fingerprint = r.fingerprint; S.saveLabel = null;
+  S.path = path; S.fingerprint = r.fingerprint; S.saveLabel = null; S._autoBlocked = null;
+  S._savedSnap = sent;
   const later = S.rev !== rev0;             // edited while saving: those edits are not on disk yet
+  if (!later) S._snapshot = sent;
   if (later) saveDraft(); else clearDraft();
   EDGE.prefs.set("last", path); rememberRecent(path);
-  renderDocName(); setDirty(later); clearAlert("external"); clearAlert("draft");
+  renderDocName(); setDirty(later && changedSinceSave()); clearAlert("external"); clearAlert("draft");
   const missing = (r.missing || []).length;
+  if (auto) {                               // the pill says Saving… then Saved; History has the version
+    S.savedAt = Date.now();
+    if (S.ws === "home") refreshFiles().then(() => { if (S.ws === "home") renderHome(); });
+    EDGE.emit("doc:saved", {path, auto: true});
+    return true;
+  }
   toast(opts.toast || (copyFrom ? `Saved a copy as ${path}${(r.copied || []).length ? ` with ${countWord(r.copied.length, "file")}` : ""}.${missing ? ` ${countWord(missing, "file")} couldn't be copied: see Problems.` : ""}`
     : newPath ? `Saved as ${path}` : "Saved. The previous version is in History."), {tone: missing ? "warning" : "success", ms: missing ? 8000 : undefined});
   if (newPath) validate();                  // its files are looked up in the new folder now
@@ -601,42 +659,103 @@ async function pollExternalChanges() {
   }
 }
 
-/* ---------------- History (the saved versions) */
-const BACKUP_LABEL = {builder: "Saved by you", "saved by you": "Saved by you", "before restore": "Before restore", wizard: "Made by answering questions", mcp: "Changed by Claude via MCP"};
+/* ---------------- History (the saved versions, U-07): each says when (to the second), who made it and what it
+ * changed; the current one is marked; Restore shows what restoring changes first, and can be undone. */
+const BACKUP_LABEL = {builder: "Saved by you", "saved by you": "Saved by you", autosave: "Saved automatically", "before restore": "Before restore", wizard: "Made by answering questions", mcp: "Changed by Claude via MCP", created: "Created", restored: "Restored", "undid restore": "Undid a restore", "before fixing the text": "Before fixing the text"};
+function versionLabel(v) {
+  if (v.label === "restored") return v.restored_from ? `Restored the version from ${dayTimeSec(v.restored_from)}` : "Restored an earlier version";
+  const l = (v.label || "").trim();
+  return BACKUP_LABEL[l.toLowerCase()] || (l ? l.charAt(0).toUpperCase() + l.slice(1) : "Saved");
+}
+function changeList(items, {max = 4, cls = "hist-changes"} = {}) {
+  const ul = h("ul", {class: cls});
+  for (const t of items.slice(0, max)) ul.append(h("li", {}, t));
+  if (items.length > max) ul.append(h("li", {class: "t-2"}, `and ${items.length - max} more`));
+  return ul;
+}
 async function versionsDialog() {
   if (!S.path || S.noDoc) return toast("Save the experiment first: History keeps its saved versions.");
-  let backups = [];
-  try { backups = (await api(`/api/backups?path=${encodeURIComponent(S.path)}`)).backups; } catch (e) { return toast(e.message, {tone: "danger"}); }
+  if (S.dirty && autosaveOn()) await autosave();          // the newest edits are a version too
+  let versions = [];
+  try { versions = (await api(`/api/backups?path=${encodeURIComponent(S.path)}`)).versions || []; } catch (e) { return toast(e.message, {tone: "danger"}); }
   let closeIt = () => {};
   const list = h("ul", {class: "hist-list", "aria-label": "Saved versions"});
-  for (const b of backups) {
-    const lbl = BACKUP_LABEL[(b.label || "").toLowerCase()] || (b.label ? b.label.charAt(0).toUpperCase() + b.label.slice(1) : "Saved");
-    list.append(h("li", {class: "hist-row"},
-      h("span", {class: "when"}, h("b", {}, dayTime(b.time)), h("span", {class: "t-caption"}, ago(b.time))),
-      h("span", {class: "chip" + (/assistant/i.test(lbl) ? " assistant" : "")}, lbl),
-      h("button", {class: "btn sm", onclick: async () => {
-        if (S.dirty && !(await ui.confirm({title: "Restore this version?", message: "Your unsaved changes will be lost. The current saved version is kept in History.", ok: "Restore", danger: true}))) return;
-        try { await api(`/api/restore?path=${encodeURIComponent(S.path)}&id=${encodeURIComponent(b.id)}`, {}); }
-        catch (e) { return toast(e.message, {tone: "danger"}); }
-        closeIt(); clearDraft(); await openFile(S.path, {silent: true, keepSelection: true});
-        toast(`Restored the version from ${dayTime(b.time)}.`);
-      }}, "Restore")));
-  }
+  versions.forEach((v, i) => {
+    const oldest = i === versions.length - 1;
+    const lbl = versionLabel(v);
+    const what = v.summary && v.summary.length ? changeList(v.summary)
+      : h("p", {class: "t-caption"}, oldest ? "The oldest version kept." : "No change to the experiment itself (only the file's layout).");
+    list.append(h("li", {class: "hist-row" + (v.current ? " current" : "")},
+      h("span", {class: "when"},
+        h("span", {class: "hist-head"}, h("b", {}, dayTimeSec(v.time)), h("span", {class: "t-caption"}, ago(v.time)),
+          v.current ? h("span", {class: "chip accent"}, "Current version") : null,
+          h("span", {class: "chip" + (/assistant/i.test(lbl) ? " assistant" : "")}, lbl)),
+        what,
+        v.kept_on_restore ? h("p", {class: "t-caption"}, "Kept when you restored another version.") : null),
+      v.current ? null : h("button", {class: "btn sm", "aria-label": `Restore the version from ${dayTimeSec(v.time)}…`, onclick: () => previewRestore(v, () => closeIt())}, "Restore…")));
+  });
   const body = h("div", {class: "hist"},
-    h("p", {class: "t-2"}, "Every save keeps the previous version. Restoring backs up the current one first, so nothing is lost."),
-    backups.length ? list : h("div", {class: "empty"}, h("span", {class: "ic-wrap"}, icon("history")), h("p", {}, "No earlier versions yet. They appear here after you save again.")));
+    h("p", {class: "t-2"}, autosaveOn() ? "Your changes are saved automatically; History keeps a version every few minutes and at every save. Restoring keeps the current version, and you can undo it."
+      : "Every save keeps the previous version. Restoring keeps the current version, and you can undo it."),
+    versions.length > 1 ? list : h("div", {class: "empty"}, h("span", {class: "ic-wrap"}, icon("history")), h("p", {}, "No earlier versions yet. They appear here after you save again.")));
   ui.dialog({title: `History of “${docName()}”`, icon: "history", body, size: "md", buttons: [{label: "Close", value: null}],
     onOpen: (_dlg, close) => { closeIt = close; }});
+}
+/* Before restoring: what changed since that version (in words, and line by line), then Restore or Cancel. */
+async function previewRestore(v, closeHistory) {
+  let ch;
+  try { ch = await api(`/api/version_changes?path=${encodeURIComponent(S.path)}&id=${encodeURIComponent(v.id)}`); }
+  catch (e) { return toast(e.message, {tone: "danger"}); }
+  const when = dayTimeSec(v.time);
+  const body = h("div", {class: "hist-preview"},
+    ch.same ? h("p", {}, "This version is the same as the current one.")
+      : [h("p", {}, "Since this version, these changes were made. Restoring takes them back:"), changeList(ch.changes || [], {max: 12})],
+    ch.diff && !ch.same ? h("details", {class: "res-more"}, h("summary", {}, "Show the differences line by line"), h("pre", {class: "mono hist-diff"}, ch.diff)) : null,
+    h("p", {class: "t-2 t-small"}, S.dirty ? "Your unsaved changes aren't lost: Undo brings them back." : "The current version stays in History, and you can undo the restore."));
+  const ok = await ui.dialog({title: `Restore the version from ${when}?`, icon: "history", size: "md", body,
+    buttons: [{label: "Cancel", value: null, kind: "ghost", left: true}, {label: "Restore", value: "restore", kind: "primary"}]});
+  if (ok !== "restore") return;
+  let r, j;
+  try {
+    r = await api(`/api/restore?path=${encodeURIComponent(S.path)}&id=${encodeURIComponent(v.id)}`, {});
+    j = await api(`/api/experiment?path=${encodeURIComponent(S.path)}`);
+  } catch (e) { return toast(e.message, {tone: "danger"}); }
+  closeHistory();
+  // one undo step: Ctrl+Z (or Undo on the toast) goes back to the version before the restore; nothing else is lost
+  const label = `Restore the version from ${when}`;
+  if (S.proposal) endProposal();
+  S.history.push(S._snapshot); S.historyLabels.push(label); S.future = []; S.futureLabels = [];
+  if (S.history.length > 200) { S.history.shift(); S.historyLabels.shift(); }
+  S.exp = normalize(j.experiment); S._snapshot = JSON.stringify(S.exp); S._savedSnap = S._snapshot; S.rev = (S.rev || 0) + 1;
+  S.fingerprint = j.fingerprint; S._autoBlocked = null; S.yamlDraft = null;
+  fixSelection(); clearDraft(); clearAlert("external"); setDirty(false); renderAll(); scheduleValidate();
+  EDGE.emit("doc:changed", {label});
+  const idx = S.history.length;
+  toast(`Restored the version from ${when}.`, {tone: "success", ms: 10000, action: {label: "Undo", run: async () => {
+    if (EDGE.undoIf(idx)) { await save(false, {label: "undid restore", toast: "Undid the restore."}); return; }
+    try { await api(`/api/restore?path=${encodeURIComponent(S.path)}&id=${encodeURIComponent(r.before)}`, {}); await openFile(S.path, {silent: true, keepSelection: true}); toast("Undid the restore."); }
+    catch (e) { toast(e.message, {tone: "danger"}); }
+  }}});
 }
 
 /* ---------------- leaving an experiment with unsaved changes */
 async function confirmLeaveDirty() {
-  if (!S.dirty || S.noDoc) return true;
+  if (S.noDoc) return true;
+  if (yamlPending()) {            // text typed in the YAML view is not part of the experiment until it is applied
+    const y = await ui.dialog({title: "Apply your YAML changes first?", size: "sm",
+      body: "You changed the text in the YAML view but didn't apply it, so it isn't part of the experiment yet.",
+      buttons: [{label: "Cancel", value: null, kind: "ghost", left: true}, {label: "Discard the text", value: "discard"}, {label: "Apply", value: "apply", kind: "primary"}]});
+    if (!y) return false;
+    if (y === "discard") { S.yamlDraft = null; S.yamlError = null; }
+    if (y === "apply" && !(await applyYaml())) { EDGE.setView("source"); return false; }
+  }
+  if (!S.dirty) return true;
+  if (canAutosave() && (await autosave()) && !S.dirty) return true;      // saved automatically: nothing to ask
   const v = await ui.dialog({title: `Save changes to “${docName()}” first?`, size: "sm",
     body: "If you don't save, the changes since the last save are lost.",
     buttons: [{label: "Cancel", value: null, kind: "ghost", left: true}, {label: "Don't save", value: "discard"}, {label: "Save", value: "save", kind: "primary"}]});
   if (v === "save") return await save();
-  if (v === "discard") { clearDraft(); S.dirty = false; return true; }
+  if (v === "discard") { clearTimeout(_autoT); clearDraft(); S.dirty = false; return true; }
   return false;
 }
 async function openExperiment(path, ws = "build") {
@@ -666,7 +785,10 @@ async function openDialog() {
     list.replaceChildren(...hits.map((f) => h("button", {class: "qo-row", role: "listitem", onclick: () => { closeIt(); openExperiment(f.path); }},
       icon("file"), h("span", {class: "t"}, h("b", {}, f.path.split("/").pop().replace(/\.(ya?ml|json)$/i, "")), h("span", {class: "t-caption"}, f.path)),
       statusChip(f), f.modified ? h("span", {class: "t-caption when"}, ago(f.modified)) : null)));
-    if (!hits.length) list.append(h("p", {class: "t-2 qo-none"}, files.length ? `Nothing called “${search.value}”.` : `No experiments in ${shortRoot() || "this folder"} yet.`));
+    const bad = (S.unreadable || []).filter((f) => !q || f.path.toLowerCase().includes(q));
+    list.append(...bad.map((f) => h("button", {class: "qo-row unreadable", role: "listitem", onclick: () => { closeIt(); fixTextDialog(f.path); }},
+      icon("warning"), h("span", {class: "t"}, h("b", {}, f.path.split("/").pop().replace(/\.(ya?ml|json)$/i, "")), h("span", {class: "t-caption"}, `${unreadableWhy(f)} · Open the text to fix it`)))));
+    if (!hits.length && !bad.length) list.append(h("p", {class: "t-2 qo-none"}, files.length ? `Nothing called “${search.value}”.` : `No experiments in ${shortRoot() || "this folder"} yet.`));
   };
   search.oninput = draw;
   search.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); list.querySelector(".qo-row")?.click(); } if (e.key === "ArrowDown") { e.preventDefault(); list.querySelector(".qo-row")?.focus(); } };
@@ -783,7 +905,7 @@ async function droppedFiles(dt) {
   for (const e of entries) await walk(e, "");
   return out;
 }
-const IMPORT_RANK = [".edgez", ".psyexp", ".ebs3", ".ebs2", ".ebs", ".osexp", ".opensesame", ".iqx", ".exp", ".sce", ".pcl", ".m", ".psy", ".zip", ".html", ".htm", ".js", ".json", ".xlsx", ".csv", ".txt", ".es3", ".es2", ".es"];
+const IMPORT_RANK = [".edgez", ".yaml", ".yml", ".psyexp", ".ebs3", ".ebs2", ".ebs", ".osexp", ".opensesame", ".iqx", ".exp", ".sce", ".pcl", ".m", ".psy", ".zip", ".html", ".htm", ".js", ".json", ".xlsx", ".csv", ".txt", ".es3", ".es2", ".es"];
 async function importFiles(files) {
   const items = (files || []).map((f) => (f && f.file ? f : {file: f, rel: f.webkitRelativePath || f.name}))
     .filter((x) => x.file && !/(^|\/)(\.|node_modules\/|__pycache__\/)/.test(x.rel));
@@ -791,7 +913,7 @@ async function importFiles(files) {
   const ext = (x) => { const m = x.file.name.toLowerCase().match(/\.[^.]+$/); return m ? m[0] : ""; };
   const ranked = items.filter((x) => IMPORT_RANK.includes(ext(x))).sort((a, b) => IMPORT_RANK.indexOf(ext(a)) - IMPORT_RANK.indexOf(ext(b)));
   const main = ranked[0];
-  if (!main) return toast("None of these files is a PsychoPy, E-Prime, OpenSesame, jsPsych, Inquisit, Presentation, Psychtoolbox, Gorilla or PsyToolkit experiment, or an EDGE bundle (.edgez).", {tone: "warning", ms: 6000});
+  if (!main) return toast("None of these files is a PsychoPy, E-Prime, OpenSesame, jsPsych, Inquisit, Presentation, Psychtoolbox, Gorilla or PsyToolkit experiment, an EDGE experiment (.yaml) or an EDGE bundle (.edgez).", {tone: "warning", ms: 6000});
   if (!(await confirmLeaveDirty())) return;
   const bundle = ext(main) === ".edgez";
   const stem = main.file.name.replace(/\.[^.]+$/, "").replace(/[^\w-]+/g, "_");
@@ -806,6 +928,14 @@ async function importFiles(files) {
     r = await api("/api/import", {source: bundle ? `${base}/source/${main.rel}` : `${base}/source`, out: bundle ? undefined : base, main: bundle ? undefined : main.rel});
   } catch (e) { busy.close(); return toast(`Import failed: ${e.message}`, {tone: "danger", ms: 10000}); }
   busy.close();
+  if (r.edge) {             // an EDGE experiment: nothing to convert; one with a mistake opens as text to fix it
+    await refreshFiles();
+    if (r.unreadable) { toast(`${r.path} is an EDGE experiment, but line ${r.line || "?"} has a mistake: ${r.problem || r.mistake}`, {tone: "warning", ms: 10000}); return fixTextDialog(r.path); }
+    try { await openFile(r.path); } catch (e) { return toast(e.message, {tone: "danger"}); }
+    EDGE.go("build");
+    toast(`Added the EDGE experiment as ${r.path}.`, {tone: "success"});
+    return;
+  }
   if (r.bundle) {
     try { await openFile(r.path); } catch (e) { return toast(e.message, {tone: "danger"}); }
     EDGE.go("build");
@@ -1565,7 +1695,59 @@ function showTab(name) {
   S.tab = name; setTimeout(() => checkTutorial(), 0);
   if (name === "results") $("#test-results")?.scrollIntoView({block: "nearest"});
 }
-async function renderSource() { try { $("#yaml").value = (await api("/api/to_yaml", S.exp)).yaml; } catch (e) { $("#yaml").value = "# " + e.message; } }
+/* The YAML view (Expert, U-03). Typed text is a draft: it stays when you switch views or the page redraws, until
+ * Apply (or Discard). A mistake is shown under the text, in plain words, with its line marked; never in a toast
+ * over Apply. Automatic saving saves the experiment, never this text. */
+let YED = null;
+const yamlPending = () => !!(S.yamlDraft && S.yamlDraft.path === S.path && !S.noDoc);
+function yamlEditor() {
+  const ta = $("#yaml");
+  if (!YED && ta) {
+    YED = lineEditor(ta);
+    ta.addEventListener("input", () => {
+      S.yamlDraft = ta.value === S._yamlBase ? null : {text: ta.value, path: S.path};
+      renderYamlState();
+    });
+  }
+  return YED;
+}
+async function renderSource() {
+  const ed = yamlEditor(), ta = $("#yaml");
+  if (!ta) return;
+  if (yamlPending()) { if (ta.value !== S.yamlDraft.text) ta.value = S.yamlDraft.text; ed?.draw(); renderYamlState(); return; }
+  let text;
+  try { text = (await api("/api/to_yaml", S.exp)).yaml; } catch (e) { text = "# " + e.message; }
+  if (yamlPending()) return;             // typed into while the text was on its way
+  S._yamlBase = text;
+  if (ta.value !== text) { const top = ta.scrollTop; ta.value = text; ta.scrollTop = top; }
+  ed?.draw(); renderYamlState();
+}
+function renderYamlState() {
+  const pending = yamlPending(), err = S.yamlError && S.yamlError.path === S.path ? S.yamlError : null;
+  const st = $("#yaml-state"); if (st) st.textContent = pending ? "Changed: not applied yet. Apply YAML makes it part of the experiment." : "";
+  const dis = $("#btn-discard-yaml"); if (dis) dis.hidden = !pending;
+  const box = $("#yaml-error");
+  if (box) { box.hidden = !err; box.replaceChildren(...(err ? codeErrorParts(err, YED) : [])); }
+  YED?.mark(err?.line || 0);
+}
+async function applyYaml() {
+  const ta = $("#yaml");
+  const text = yamlPending() ? S.yamlDraft.text : ta ? ta.value : "";
+  let experiment;
+  try { ({experiment} = await api("/api/from_yaml", {yaml: text})); }
+  catch (e) {
+    S.yamlError = {path: S.path, line: e.data?.line || 0, column: e.data?.column || 1, problem: e.data?.problem || e.message};
+    renderYamlState();
+    if (S.view === "source" && S.yamlError.line) YED?.goTo(S.yamlError.line, S.yamlError.column);
+    ui.announce(`Not applied. ${S.yamlError.line ? `Line ${S.yamlError.line}: ` : ""}${S.yamlError.problem}`);
+    return false;
+  }
+  S.yamlError = null; S.yamlDraft = null;
+  S.exp = normalize(experiment); fixSelection(); commit("Apply YAML");
+  renderYamlState();
+  toast("Applied the YAML.", {tone: "success"});
+  return true;
+}
 
 /* ---------------- the legacy modal host (#modal); new dialogs use ui.dialog */
 let _modalRelease = null, _modalOpener = null;
@@ -1665,7 +1847,8 @@ const SORT_LABEL = {opened: "Last opened", changed: "Last changed", name: "Name"
 function renderHomeList(files) {
   const el = $("#home-list");
   const head = h("div", {class: "sec-head"}, h("h2", {class: "t-title-s"}, files.length ? `Your experiments (${files.length})` : "Your experiments"));
-  if (!files.length) {
+  const bad = S.unreadable || [];
+  if (!files.length && !bad.length) {
     el.replaceChildren(head, h("div", {class: "empty dropzone home-none"}, h("p", {}, `Nothing here yet. Experiments you make are saved in ${shortRoot() || "this folder"} and appear here.`)));
     return;
   }
@@ -1680,7 +1863,9 @@ function renderHomeList(files) {
     const q = HOME.q.trim().toLowerCase();
     const shown = sortFiles(files).filter((f) => !q || `${f.name} ${f.path}`.toLowerCase().includes(q));
     table.replaceChildren(...shown.map((f) => homeRow(f, hasStatus)));
-    if (!shown.length) table.append(h("p", {class: "t-2 xnone"}, `Nothing called “${HOME.q}”. Try another word.`));
+    const badShown = bad.filter((f) => !q || `${f.name} ${f.path}`.toLowerCase().includes(q));
+    table.append(...badShown.map((f) => unreadableRow(f, hasStatus)));
+    if (!shown.length && !badShown.length) table.append(h("p", {class: "t-2 xnone"}, `Nothing called “${HOME.q}”. Try another word.`));
     loadThumbs(shown.slice(0, 8));
   };
   drawRows();
@@ -1692,10 +1877,13 @@ function homeRow(f, hasStatus) {
   const cached = HOME.thumbs.get(f.path + "|" + f.modified);
   const thumb = h("span", {class: "xthumb", "data-path": f.path}, cached ? copyCanvas(cached) : icon("screen"));
   const real = f.sessions?.real || 0;
+  const unsaved = isOpen ? S.dirty : hasDraft(f.path);        // not saved yet, or left behind when the browser closed
   return h("div", {class: "xrow" + (isOpen ? " open" : ""), role: "listitem"},
     thumb,
-    h("button", {class: "xname", onclick: () => openExperiment(f.path, "build"), "aria-label": `Open ${nm}`, title: nm},
-      h("b", {}, h("span", {class: "xn"}, nm), isOpen ? h("span", {class: "chip accent"}, "Open now") : null), h("span", {class: "t-caption"}, f.path)),
+    h("button", {class: "xname", onclick: () => openExperiment(f.path, "build"), "aria-label": `Open ${nm}${unsaved ? " (unsaved changes)" : ""}`, title: nm},
+      h("b", {}, h("span", {class: "xn"}, nm), isOpen ? h("span", {class: "chip accent"}, "Open now") : null,
+        unsaved ? h("span", {class: "chip warning", "data-tip": isOpen ? "Changes not saved yet" : "Changes from when the browser closed: open it to restore or discard them"}, "Unsaved changes") : null),
+      h("span", {class: "t-caption"}, f.path)),
     hasStatus ? h("span", {class: "xstatus"}, statusChip(f)) : null,
     hasStatus ? h("span", {class: "xsess t-small"}, real ? countWord(real, "session") : h("span", {class: "t-2"}, "No sessions"), f.last_session ? h("span", {class: "t-caption"}, `last ${ago(f.last_session)}`) : null) : null,
     hasStatus ? h("span", {class: "xwhen t-small t-2"}, f.modified ? ago(f.modified) : "") : null,
@@ -1710,6 +1898,90 @@ function homeRow(f, hasStatus) {
         {label: "History…", icon: "history", run: async () => { await openExperiment(f.path, "build"); if (S.path === f.path) versionsDialog(); }},
         {label: "Share as one file (.edgez)", icon: "package", run: () => { location.href = `/api/bundle?path=${encodeURIComponent(f.path)}`; }},
       ], {placement: "bottom-end"})}, icon("more"))));
+}
+/* An EDGE file with a mistake that stops it from being read (U-04): listed, with the reason and a way to fix it. */
+const unreadableWhy = (f) => `Can't read this file${f.line ? ` (line ${f.line}: ${f.problem || "a mistake"})` : f.problem ? ` (${f.problem})` : ""}`;
+function unreadableRow(f, hasStatus) {
+  const nm = f.path.split("/").pop().replace(/\.(ya?ml|json)$/i, "");
+  return h("div", {class: "xrow unreadable", role: "listitem"},
+    h("span", {class: "xthumb"}, icon("warning")),
+    h("button", {class: "xname", onclick: () => fixTextDialog(f.path), "aria-label": `Fix ${nm}: ${unreadableWhy(f)}`, title: nm},
+      h("b", {}, h("span", {class: "xn"}, nm), h("span", {class: "chip danger"}, "Can't be opened")), h("span", {class: "t-caption xerr"}, `${unreadableWhy(f)} · ${f.path}`)),
+    hasStatus ? h("span", {class: "xstatus"}) : null, hasStatus ? h("span", {class: "xsess"}) : null, hasStatus ? h("span", {class: "xwhen"}) : null,
+    h("span", {class: "xacts"}, h("button", {class: "btn sm", onclick: () => fixTextDialog(f.path)}, "Open the text to fix it")));
+}
+/* A text editor with line numbers; mark(line) highlights the line with a mistake, goTo(line) selects it. */
+function lineEditor(ta) {
+  const LH = 20;
+  const wrap = h("div", {class: "code-edit"});
+  const gutter = h("div", {class: "code-gutter", "aria-hidden": "true"});
+  ta.replaceWith(wrap); wrap.append(gutter, ta);
+  ta.setAttribute("wrap", "off"); ta.spellcheck = false;
+  let err = 0, drawn = "";
+  const draw = () => {
+    const n = ta.value.split("\n").length, key = n + ":" + err;
+    if (key !== drawn) {
+      drawn = key;
+      const rows = [];
+      for (let i = 1; i <= n; i++) rows.push(h("div", i === err ? {class: "err"} : {}, String(i)));
+      gutter.replaceChildren(...rows);
+    }
+    gutter.scrollTop = ta.scrollTop;
+  };
+  ta.addEventListener("input", draw);
+  ta.addEventListener("scroll", () => { gutter.scrollTop = ta.scrollTop; });
+  draw();
+  return {draw, wrap,
+    mark(line) { err = line || 0; draw(); },
+    goTo(line, column = 1) {
+      const lines = ta.value.split("\n"); line = Math.max(1, Math.min(line, lines.length));
+      let start = 0; for (let i = 0; i < line - 1; i++) start += lines[i].length + 1;
+      ta.focus({preventScroll: true});
+      try { ta.setSelectionRange(start + Math.max(0, Math.min(column - 1, lines[line - 1].length)), start + lines[line - 1].length); } catch { /* not focusable */ }
+      ta.scrollTop = Math.max(0, (line - 1) * LH - ta.clientHeight / 3); draw();
+    }};
+}
+/* "Line 4: the list that starts with “[” on line 3 needs a comma…  [Go to line 4]" */
+function codeErrorParts(err, ed) {
+  const line = err.line || 0;
+  return [icon("error"), h("span", {class: "msg"}, line ? h("b", {}, `Line ${line}: `) : null, err.problem || err.mistake || "This text can't be read."),
+    line && ed ? h("button", {class: "btn sm", type: "button", onclick: () => ed.goTo(line, err.column || 1)}, `Go to line ${line}`) : null];
+}
+/* Fix an experiment file that can't be read: its text, the mistake marked; Save writes it back (the old text stays
+ * in History) and opens the experiment when it can be read now. */
+async function fixTextDialog(path) {
+  let r;
+  try { r = await api(`/api/source_text?path=${encodeURIComponent(path)}`); } catch (e) { return toast(e.message, {tone: "danger", ms: 8000}); }
+  if (r.ok) { await refreshFiles(); return openExperiment(path, "build"); }      // fixed elsewhere meanwhile
+  if (!(await confirmLeaveDirty())) return;
+  const nm = path.split("/").pop();
+  const ta = h("textarea", {class: "fix-text-area", "aria-label": `The text of ${nm}`, "aria-describedby": "fix-text-error"});
+  ta.value = r.text;
+  const holder = h("div", {class: "fix-text"}, ta);
+  const ed = lineEditor(ta);
+  const errBox = h("div", {class: "code-error", id: "fix-text-error", role: "alert"});
+  const show = (res) => { errBox.hidden = !!res.ok; errBox.replaceChildren(...(res.ok ? [] : codeErrorParts(res, ed))); ed.mark(res.ok ? 0 : res.line); };
+  show(r);
+  const body = h("div", {class: "fix-text-body"},
+    h("p", {class: "t-2"}, `EDGE can't open ${nm} because of a mistake in its text. Fix the marked line, then press Save and open. The text as it is now stays in History.`),
+    holder, errBox);
+  let opened = false, still = null;
+  await ui.dialog({title: `Fix “${nm.replace(/\.(ya?ml|json)$/i, "")}”`, icon: "code", size: "lg", body,
+    buttons: [{label: "Cancel", value: null, kind: "ghost", left: true}, {label: "Save and open", value: "save", kind: "primary"}],
+    onOpen: (dlg, close) => {
+      setTimeout(() => { if (r.line) ed.goTo(r.line, r.column || 1); }, 30);
+      const b = dlg.querySelector("footer .btn.primary");
+      b.onclick = async () => {
+        let res;
+        try { res = await api(`/api/source_text?path=${encodeURIComponent(path)}`, {text: ta.value}); }
+        catch (e) { return toast(`Not saved: ${e.message}`, {tone: "danger", ms: 8000}); }
+        if (!res.ok) { show(res); still?.close(); still = toast("Saved, but there is still a mistake: see the marked line.", {tone: "warning"}); if (res.line) ed.goTo(res.line, res.column || 1); return; }
+        still?.close(); opened = true; close("save");
+      };
+    }});
+  await refreshFiles();
+  if (S.ws === "home") renderHome();
+  if (opened) { try { await openFile(path); EDGE.go("build"); toast(`Fixed and opened ${nm}.`, {tone: "success"}); } catch (e) { toast(`Couldn't open ${path}: ${e.message}`, {tone: "danger", ms: 8000}); } }
 }
 async function loadTemplateThumbs(keys) {
   if (typeof drawThumbnail !== "function") return;
@@ -2913,6 +3185,8 @@ function preferencesDialog() {
     row("View", ui.seg([{value: "simple", label: "Simple"}, {value: "expert", label: "Expert"}], S.mode, (v) => setMode(v)), "Simple shows the essentials; Expert shows every option."),
     row("Theme", ui.seg([{value: "system", label: "System"}, {value: "light", label: "Light", icon: "sun"}, {value: "dark", label: "Dark", icon: "moon"}], theme, setTheme)),
     row("Density", ui.seg([{value: "comfortable", label: "Comfortable"}, {value: "compact", label: "Compact"}], document.documentElement.dataset.density === "compact" ? "compact" : "comfortable", setDensity)),
+    row("Saving", ui.switch(autosaveOn(), (v) => { EDGE.prefs.set("autosave", !!v); setSaveState(S._saveState); if (v) scheduleAutosave(300); },
+      {label: "Save changes automatically", caption: "A moment after each change. History keeps the earlier versions. Off: save with the Save button or " + MOD + "+S."})),
     row("On start", ui.seg([{value: "last", label: "Reopen the last experiment"}, {value: "home", label: "Show Home"}], EDGE.prefs.get("start", "last"), (v) => EDGE.prefs.set("start", v))),
     row("Assistant", assistantRow),
     row("Devices", ui.switch(!!EDGE.prefs.get("hardware.autoAdd", false), (v) => EDGE.prefs.set("hardware.autoAdd", v),
@@ -3360,11 +3634,9 @@ function wire() {
   $("#btn-scan").onclick = () => { if (typeof scanHardware === "function") scanHardware(); };
   $("#btn-add-device").onclick = () => (typeof openAddDevice === "function" ? openAddDevice() : deviceMenu());
   $("#palette-filter").oninput = () => { if (typeof renderPalette === "function") renderPalette(); };
-  $("#btn-apply-yaml").onclick = async () => {
-    try { const {experiment} = await api("/api/from_yaml", {yaml: $("#yaml").value});
-      S.exp = normalize(experiment); fixSelection(); commit("Apply YAML"); toast("YAML applied"); }
-    catch (e) { toast("YAML error: " + e.message, {tone: "danger", ms: 8000}); }
-  };
+  $("#btn-apply-yaml").onclick = () => applyYaml();
+  $("#btn-discard-yaml").onclick = () => { S.yamlDraft = null; S.yamlError = null; renderSource(); $("#yaml")?.focus(); };
+  yamlEditor();
   window.addEventListener("hashchange", () => routeFromHash());
   $("#modal").onclick = (e) => { if (e.target.id === "modal") closeModal(); };
   $("#modal").addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); closeModal(); } });
@@ -3374,7 +3646,11 @@ function wire() {
   tl.ondrop = (e) => { const type = e.dataTransfer.getData("edge/component"); if (!type) return; e.preventDefault();
     const row = e.target.closest(".tl-row"); addComponent(type, row ? +row.dataset.idx + 1 : undefined); };
   document.addEventListener("keydown", onKey);
-  window.addEventListener("beforeunload", (e) => { if (S.dirty && !S.noDoc) { e.preventDefault(); e.returnValue = ""; } });
+  window.addEventListener("beforeunload", (e) => {
+    if (S.dirty && !S.noDoc) autosave();            // best effort; the draft in this browser is the safety net
+    if ((S.dirty && !S.noDoc) || yamlPending()) { e.preventDefault(); e.returnValue = ""; }
+  });
+  document.addEventListener("visibilitychange", () => { if (document.hidden && S.dirty && !S.noDoc) autosave(); });    // the tab is put away: save now
   EDGE.on("run", () => { renderShell(); watchRun(); if (S.ws === "test") renderReadiness(); });
   EDGE.on("doc:loaded", () => { if (S.ws === "data") { D.sel = null; renderData(); } setTimeout(restoreTested, 0); });
   EDGE.on("doc:saved", () => setTimeout(restoreTested, 0));
@@ -3525,6 +3801,8 @@ const EDGE = (() => {
           if (k) { BUILD.focusKey = k; BUILD.forceFocus = k; }
         }
       }
+      S._yamlKeptToast?.close(); S._yamlKeptToast = null;
+      if (changed && S.view === "source" && yamlPending()) S._yamlKeptToast = toast("Your YAML text is kept, not applied yet: go back to the YAML view to apply it.", {ms: 6000});
       S.view = view;
       if (view === "source") S.tab = "source"; else if (S.tab === "source") S.tab = null;
       if (S.path && (view === "story" || view === "screen")) { const k = "view." + S.path; E.prefs.set(k, {...(E.prefs.get(k, {}) || {}), view}); }
