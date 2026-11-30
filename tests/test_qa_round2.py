@@ -222,7 +222,7 @@ def test_preflight_computer_row_sees_software_rendering_and_no_sound():
     from edge.syscheck import check_graphics_and_sound
     out = {c.id: c for c in check_graphics_and_sound(True, {"renderer": "llvmpipe (LLVM 20.1.2, 256 bits)", "audio": "SilentDriver"})}
     assert out["display_driver"].level == "error" and "llvmpipe" in out["display_driver"].title
-    assert out["sound_device"].level == "warning" and "sounds will not play" in out["sound_device"].detail
+    assert out["sound_device"].level == "error" and "sounds will not play" in out["sound_device"].detail
     assert check_graphics_and_sound(False, {"renderer": "NVIDIA GeForce RTX 4070/PCIe/SSE2", "audio": "SilentDriver"})[1].level == "info"
     assert [c.level for c in check_graphics_and_sound(True, {"renderer": "NVIDIA GeForce", "audio": "XAudio2Driver"})] == ["ok"]
 

@@ -531,6 +531,22 @@ table.grid.wiz-items .input { height: 28px; padding: 0 var(--sp-4); }
 .mon-dev .dot.low { background: var(--warning-icon); }
 .mon-dev .dot.silent { background: var(--danger); }
 .mon-warns { display: flex; flex-direction: column; gap: var(--sp-3); }
+/* Timing & output (monHealth): dropped frames and the sound output, green / amber / red */
+.mon-health { display: flex; flex-direction: column; gap: var(--sp-3); }
+.mon-hrow { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: var(--sp-4); }
+.mon-hl { display: grid; grid-template-columns: auto 1fr; column-gap: var(--sp-3); row-gap: 2px; align-items: baseline;
+  padding: var(--sp-4) var(--sp-5); border: 1px solid var(--border-subtle); border-radius: var(--r-md); min-width: 0; }
+.mon-hl > :not(.dot) { grid-column: 2; }
+.mon-hl .mon-kl { font-size: var(--fs-caption); font-weight: var(--fw-medium); color: var(--text-2); }
+.mon-hl .dot { grid-row: 1 / span 3; width: 10px; height: 10px; border-radius: 50%; background: var(--text-3); align-self: center; }
+.mon-hl .dot.ok { background: var(--success); }
+.mon-hl .dot.low { background: var(--warning-icon); }
+.mon-hl .dot.silent { background: var(--danger); }
+.mon-hl.s-success { border-color: var(--success-border); }
+.mon-hl.s-warning { border-color: var(--warning-border); background: var(--warning-subtle); }
+.mon-hl.s-danger { border-color: var(--danger-border); background: var(--danger-subtle); }
+.pf-mustfix { margin-top: var(--sp-2); }
+.pf-must { margin-right: var(--sp-3); }
 
 /* ---------------- the computer check, crash reports, the preflight */
 .pc-check { display: flex; flex-direction: column; gap: var(--sp-4); }

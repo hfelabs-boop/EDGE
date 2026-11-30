@@ -173,7 +173,8 @@ def run_preflight(path: str | Path, golden: bool = True, computer: bool = True, 
     if computer:
         from .syscheck import run_checks
         checks = run_checks(exp, software=False)        # the software is its own section above
-        items = [_item(c.level, c.title, c.fix, detail=c.detail, fixable=c.fixable, check_id=c.id)
+        items = [_item(c.level, c.title, c.fix, detail=c.detail, fixable=c.fixable, check_id=c.id,
+                       **({"must_fix": True} if c.must_fix else {}))
                  for c in checks if c.level != "ok"]
         if not items:
             items.append(_item("ok", "nothing on this computer that would affect timing"))
@@ -182,7 +183,9 @@ def run_preflight(path: str | Path, golden: bool = True, computer: bool = True, 
     worst = min((ORDER[s["status"]] for s in sections), default=3)
     verdict = "no-go" if worst == 0 else "go with warnings" if worst == 1 else "go"
     res = {"verdict": verdict, "experiment": exp.name, "time": datetime.now().isoformat(timespec="seconds"),
-           "seconds": round(time.monotonic() - t0, 1), "sections": sections}
+           "seconds": round(time.monotonic() - t0, 1), "sections": sections,
+           # must be fixed before a real participant (no sound for an experiment with sounds): no "Start anyway"
+           "must_fix": [it["text"] for s in sections for it in s["items"] if it.get("must_fix")]}
     if save:
         from .reproduce import experiment_hash
         from .storage import load_document

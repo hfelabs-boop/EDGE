@@ -1271,7 +1271,9 @@ function renderDeviceProps(el, d, index) {
     h("div", {class: "t-caption"}, "Test runs and Try it use its simulator until then.")))));
   // connection
   const con = inspSec("Connection");
-  const types = Object.keys(S.schema.devices);
+  // kinds whose feature is off (⋯ › Preferences › Features) aren't offered, as in Add device; the current kind stays
+  const types = Object.keys(S.schema.devices).filter((t) => t === d.type || !S.schema.devices[t].feature
+    || featureOn(S.schema.devices[t].feature));
   const tid = "insp-dev-type";
   con.append(h("div", {class: "field", "data-prop": "type"}, h("div", {class: "lbl-row"}, h("label", {for: tid}, "Kind of device"), !isSimple() ? h("span", {class: "key mono"}, "type") : null),
     h("select", {class: "input", id: tid, "data-fkey": "f:type", onchange: (e) => inspLater(() => { d.type = e.target.value; d.options = {}; commit(`Change the device “${d.id}”`); })},

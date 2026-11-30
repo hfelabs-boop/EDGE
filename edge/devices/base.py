@@ -69,6 +69,8 @@ class Device:
     options_schema: ClassVar[dict[str, dict[str, Any]]] = {}
     # Optional Python packages this driver needs; listed by `edge devices`.
     requires: ClassVar[list[str]] = []
+    # The switchable feature (edge/features.py) this driver belongs to, e.g. "cameras": off -> not offered to add.
+    feature: ClassVar[str | None] = None
 
     def __init__(self, id: str, options: dict[str, Any] | None = None,
                  clock: Callable[[], float] = master_now):
@@ -126,7 +128,7 @@ class Device:
 
     @classmethod
     def describe(cls) -> dict[str, Any]:
-        return {
+        d = {
             "type": cls.type_name,
             "description": cls.description,
             "capabilities": sorted(cls.capabilities),
@@ -136,6 +138,9 @@ class Device:
             "available": cls.available()[0],
             "unavailable_reason": cls.available()[1],
         }
+        if cls.feature:
+            d["feature"] = cls.feature
+        return d
 
     @classmethod
     def available(cls) -> tuple[bool, str]:

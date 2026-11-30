@@ -72,6 +72,7 @@ def _has_consent(exp: Any) -> bool:
 @register
 class Camera(Device):
     type_name = "camera"
+    feature = "cameras"
     description = ("Video camera filmed in sync. A webcam, USB or network camera: video/<id>.mp4 with every frame's "
                    "time on EDGE's clock.")
     capabilities = {"stream", "markers", "video"}

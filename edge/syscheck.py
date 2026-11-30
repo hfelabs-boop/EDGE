@@ -50,6 +50,7 @@ class Check:
     detail: str = ""
     fix: str = ""         # what to do (plain words)
     fixable: bool = False  # edge doctor --fix / the builder's Fix button can do it
+    must_fix: bool = False  # a real participant session can't start with it ("Start anyway" isn't offered)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -214,9 +215,24 @@ def probe_graphics(timeout: float = 10.0) -> dict[str, Any]:
         return {}
 
 
-def check_graphics_and_sound(uses_sound: bool, probe: dict[str, Any] | None = None) -> list[Check]:
+def sound_sources(exp: Any) -> list[str]:
+    """What in the experiment plays sound, in words ("Sound “beep” on “trial”"): Sound components and videos whose
+    volume isn't 0 (their sound track). [] when nothing does."""
+    out = []
+    for rid, r in (getattr(exp, "routines", None) or {}).items():
+        for c in r.components:
+            if c.type == "sound":
+                out.append(f"Sound “{c.id}” on “{rid}”")
+            elif c.type == "movie" and c.props.get("volume", 1) not in (0, 0.0, "0"):
+                out.append(f"the video “{c.id}” on “{rid}” (its sound)")
+    return out
+
+
+def check_graphics_and_sound(uses_sound: bool | list[str], probe: dict[str, Any] | None = None) -> list[Check]:
     """Software rendering (llvmpipe, a virtual screen: no vsync, so timing can't be trusted) and no sound device, found
-    before the session instead of in its report."""
+    before the session instead of in its report. ``uses_sound``: what in the experiment plays sound
+    (:func:`sound_sources`; True when not known): then no sound device is a must-fix error, since participants would
+    hear nothing. Test runs and Try it never need a sound device."""
     if probe is None:
         if no_display_reason() is not None:
             return []           # 'No screen found' says it already
@@ -227,10 +243,18 @@ def check_graphics_and_sound(uses_sound: bool, probe: dict[str, Any] | None = No
         out += check_display_driver([renderer])
     drv = str(probe.get("audio") or "")
     if drv and "Silent" in drv:
-        out.append(Check("sound_device", "warning" if uses_sound else "info", "No sound device",
-                         "No sound output was found on this computer, so sounds will not play." if uses_sound else
-                         "No sound output was found on this computer (this experiment plays no sounds).",
-                         "Connect headphones or speakers, or check the sound settings, then check again."))
+        if uses_sound:
+            what = uses_sound if isinstance(uses_sound, list) else []
+            out.append(Check(
+                "sound_device", "error", "No sound device: participants would hear nothing",
+                "This experiment plays sounds" + (f" ({', '.join(what[:3])}{', …' if len(what) > 3 else ''})" if what else "")
+                + ", but no sound output was found on this computer, so sounds will not play.",
+                "Connect headphones or speakers (or turn the sound device on in the computer's sound settings), then "
+                "press Check again. To try the experiment without sound, use a Test run or Try it.", must_fix=True))
+        else:
+            out.append(Check("sound_device", "info", "No sound device",
+                             "No sound output was found on this computer (this experiment plays no sounds).",
+                             "Connect headphones or speakers, or check the sound settings, then check again."))
     return out
 
 
@@ -485,7 +509,7 @@ def run_checks(exp: Any = None, quick: bool = False, software: bool = True) -> l
     serial_types = {"serial_inputs", "ttl_serial", "trigger_adapter", "mindware", "labjack"}
     uses_usb = bool(exp is not None and any(d.type in serial_types for d in exp.devices))
     used_ports = {str(d.options.get("port") or "") for d in (exp.devices if exp is not None else []) if d.type in serial_types}
-    uses_sound = bool(exp is not None and any(c.type == "sound" for r in exp.routines.values() for c in r.components))
+    uses_sound = sound_sources(exp) if exp is not None else []
     out: list[Check] = []
     for fn in (*((lambda: check_software(exp),) if software and not quick else ()),
                check_power, lambda: check_usb_suspend(uses_usb), check_timer, check_keyboard,
@@ -500,7 +524,7 @@ def run_checks(exp: Any = None, quick: bool = False, software: bool = True) -> l
     return sorted(out, key=lambda c: order.get(c.level, 9))
 
 
-def _display_checks(uses_sound: bool) -> list[Check]:
+def _display_checks(uses_sound: bool | list[str]) -> list[Check]:
     """The display driver from the system's own tools, else (no glxinfo, a virtual screen) from the probe."""
     found = check_display_driver()
     if found and any(c.level != "ok" for c in found):

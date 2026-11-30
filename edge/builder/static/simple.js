@@ -875,7 +875,7 @@ function playCamDetach() {
 }
 
 /* ================================================================== Run with a participant (W11) */
-const RUN = {key: "", form: null, info: null, pf: null, pfKey: "", rec: null, recKey: "", poll: null, mon: null, status: null, today: null, todayKey: "",
+const RUN = {key: "", form: null, info: null, pf: null, pfKey: "", mustFix: [], rec: null, recKey: "", poll: null, mon: null, status: null, today: null, todayKey: "",
   verdict: null, anyway: false, starting: false};
 /* Kept name: "Run with a participant" goes to the Run page. */
 function runDialog() { EDGE.go("run"); }
@@ -978,8 +978,8 @@ function runBeforeView() {
       h("div", {class: "actions"}, h("button", {type: "button", class: "btn sm", onclick: async () => { if (await save()) renderRunPage(); }}, icon("save"), "Save")))));
   } else {
     if (RUN.pfKey !== pfKey || !RUN.pf) {
-      RUN.pfKey = pfKey; RUN.verdict = null; RUN.anyway = false;
-      RUN.pf = typeof preflightBox === "function" ? preflightBox((v) => { RUN.verdict = v; if (S.ws === "run" && runPhase() === "before") renderRunPage(); }) : h("div");
+      RUN.pfKey = pfKey; RUN.verdict = null; RUN.anyway = false; RUN.mustFix = [];
+      RUN.pf = typeof preflightBox === "function" ? preflightBox((v, r) => { RUN.verdict = v; RUN.mustFix = r?.must_fix || []; if (S.ws === "run" && runPhase() === "before") renderRunPage(); }) : h("div");
     }
     pfHead.append(h("button", {type: "button", class: "btn sm ghost", "data-fkey": "run:recheck", onclick: () => { RUN.pfKey = ""; renderRunPage(); }}, icon("refresh"), "Check again"));
     if (S.dirty) pre.append(h("p", {class: "t-caption run-note"}, "This checks the saved version. Start session saves your changes first."));
@@ -997,12 +997,16 @@ function runBeforeView() {
   const nogo = RUN.verdict === "no-go";
   const busy = S.path && !RUN.verdict;
   const blocked = !!S.proposal;
+  // a must-fix item (no sound device for an experiment with sounds) can't be started past with real participants;
+  // a pilot with every device simulated still can, and Test runs and Try it never need it
+  const must = nogo && (RUN.mustFix || []).length > 0 && !F.simulate;
   const start = h("button", {type: "button", class: "btn primary lg run-start", "data-fkey": "run:start", "aria-busy": RUN.starting ? "true" : null,
-    disabled: blocked || (nogo && !RUN.anyway) || RUN.starting ? "" : null, onclick: () => runStartSession()},
+    disabled: blocked || must || (nogo && !RUN.anyway) || RUN.starting ? "" : null, onclick: () => runStartSession()},
   RUN.starting ? h("span", {class: "spin"}) : icon("run"), RUN.starting ? "Starting…" : !S.path || S.dirty ? "Save and start" : busy ? "Start session" : "Start session");
-  const anyway = nogo && !RUN.anyway && !blocked ? h("button", {type: "button", class: "linkbtn run-anyway", onclick: () => { RUN.anyway = true; renderRunPage(); }}, "Start anyway (not recommended)") : null;
+  const anyway = nogo && !RUN.anyway && !blocked && !must ? h("button", {type: "button", class: "linkbtn run-anyway", onclick: () => { RUN.anyway = true; renderRunPage(); }}, "Start anyway (not recommended)") : null;
   const foot = h("footer", {class: "run-foot"},
-    h("p", {class: "t-small t-2"}, blocked ? "Apply or discard the assistant's changes first." : `The experiment opens in its own window. Data is saved to ${runDataDir()} as it runs.`),
+    h("p", {class: "t-small t-2" + (must ? " run-mustfix" : "")}, blocked ? "Apply or discard the assistant's changes first."
+      : must ? `Fix this first: ${RUN.mustFix[0]}. Then press Check again.` : `The experiment opens in its own window. Data is saved to ${runDataDir()} as it runs.`),
     h("span", {class: "grow"}), anyway, start);
   return h("div", {class: "run-page"}, runHead("Run with a participant", helpLink("BUILDER_GUIDE", "", "running a session")),
     h("div", {class: "run-grid"}, sess, pre), sdOn() ? studyDayCard() : "", foot);

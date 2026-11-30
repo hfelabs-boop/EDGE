@@ -212,6 +212,7 @@ ASSET_FOLDERS = {"image": "images", "audio": "sounds", "html": "pages", "data": 
 def schema() -> dict[str, Any]:
     from ..components import component_registry
     from ..devices import device_registry
+    from ..devices.menu import add_device_menu
     from ..model import DEFAULT_SETTINGS, LOOP_ORDERS
     from ..templates import public_templates
 
@@ -222,6 +223,7 @@ def schema() -> dict[str, Any]:
     return {
         "components": comps,
         "devices": {k: v.describe() for k, v in device_registry().items()},
+        "device_menu": add_device_menu(),          # Build › Devices › Add device (feature switches applied)
         "loop_orders": list(LOOP_ORDERS),
         "templates": {k: {"name": v["name"], "description": v.get("description", "")} for k, v in public_templates().items()},
         "import_extensions": [".psyexp", ".ebs3", ".ebs2", ".ebs", ".es3", ".es2", ".es", ".osexp", ".opensesame", ".html",
@@ -753,7 +755,7 @@ class BuilderApp:
                         mon["last_response"] = ev
                     mon["history"] = (mon["history"] + [{k: ev.get(k) for k in ("n", "routine", "values", "factors", "responses",
                                                                                 "elapsed")}])[-300:]
-                elif ev.get("type") in ("start", "devices", "end", "quality", "screen", "hardware"):
+                elif ev.get("type") in ("start", "devices", "end", "quality", "screen", "hardware", "health"):
                     mon[ev["type"]] = ev
                 elif ev.get("type") in ("paused", "resumed"):
                     mon["paused"] = ev if ev["type"] == "paused" else None

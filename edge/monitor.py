@@ -8,6 +8,9 @@ prints one JSON line per event to stdout, prefixed with ``@edge-monitor``:
   measure and the running summary so far;
 * ``devices`` (every second): samples per second of every stream against its nominal rate, and
   whether a stream has gone silent;
+* ``health`` (every second): screen timing (``timing``: frames, dropped frames so far and in the last second, a
+  status ok / warning from 1 % / error from 5 %, and a plain message) and the sound output (``sound``: whether the
+  experiment plays sounds and whether there is a sound device to play them);
 * ``end``: whether the session finished or was stopped, where the data is, and each measure against what
   was expected (``measures``: recorded, not too many missing values, inside its ``expect`` range).
 * ``screen`` (when a screen starts): its name, so the experimenter sees where the participant is;
@@ -272,6 +275,60 @@ class Monitor:
                             "missing": sum(v in (None, "") for v in vals)}
         return out
 
+    # -------------------------------------------------------------- timing & sound output
+    # dropped frames so far: amber from 1 % (the session report's warning), red from 5 %; judged after 2 s of frames
+    DROP_WARN, DROP_BAD, MIN_FRAMES = 1.0, 5.0, 120
+
+    def timing_health(self) -> dict[str, Any]:
+        """Dropped frames so far and in the last second: {frames, dropped, dropped_pct, recent_pct, status, message}
+        (status ok | warning | error | wait)."""
+        s = self.session
+        n, d = len(s.frame_intervals), int(s.dropped_frames)
+        n_prev, d_prev = getattr(self, "_frames_prev", (0, 0))
+        self._frames_prev = (n, d)
+        pct = 100.0 * d / n if n else 0.0
+        recent = 100.0 * (d - d_prev) / (n - n_prev) if n > n_prev else None
+        if n < self.MIN_FRAMES:
+            status, msg = "wait", "Measuring the screen timing…"
+        elif pct >= self.DROP_BAD:
+            status, msg = "error", (f"{pct:.1f} % of the screen frames were late so far: stimulus times are not reliable. "
+                                    "Close other programs, keep the experiment window full screen, or check the "
+                                    "graphics driver (Check this computer).")
+        elif pct >= self.DROP_WARN:
+            status, msg = "warning", (f"{pct:.1f} % of the screen frames were late so far. Some stimulus times may be off "
+                                      "by a frame; close other programs if you can.")
+        else:
+            status, msg = "ok", f"Screen timing good ({pct:.1f} % late frames)."
+        return {"frames": n, "dropped": d, "dropped_pct": round(pct, 2),
+                "recent_pct": None if recent is None else round(recent, 1),
+                "refresh_hz": round(float(getattr(s.backend, "refresh_rate", 0) or 0), 1), "status": status,
+                "message": msg}
+
+    def sound_health(self) -> dict[str, Any]:
+        """Whether the experiment's sounds can be heard: {needed, sources, driver, status, message}
+        (status ok | error (sounds but no sound device) | off (no sound device, none needed) | unknown)."""
+        if getattr(self, "_sound", None) is None:
+            from .syscheck import sound_sources
+            try:
+                sources = sound_sources(self.session.exp)
+            except Exception:
+                sources = []
+            diag = getattr(self.session.backend, "diagnostics", None) or {}
+            drv = str(diag.get("audio_driver") or "") if isinstance(diag, dict) else ""
+            if not drv:
+                status = "unknown"
+                msg = "The sound output can't be checked here." if sources else "This experiment plays no sounds."
+            elif "Silent" in drv:
+                status = "error" if sources else "off"
+                msg = (f"No sound device: {sources[0]}{' and more' if len(sources) > 1 else ''} can't be heard. "
+                       "Stop the session and connect headphones or speakers.") if sources else \
+                    "No sound device (this experiment plays no sounds)."
+            else:
+                status, msg = "ok", "Sound output working." if sources else "Sound output available (no sounds in this experiment)."
+            self._sound = {"needed": bool(sources), "sources": sources[:5], "driver": drv, "status": status,
+                           "message": msg}
+        return self._sound
+
     # -------------------------------------------------------------- devices
     def device_health(self) -> dict[str, Any]:
         now = time.monotonic()
@@ -311,6 +368,11 @@ class Monitor:
             next_health = now + self.interval
             try:
                 self.emit({"type": "devices", "elapsed": round(now - self.t0, 1), "devices": self.device_health()})
+            except Exception:
+                pass
+            try:
+                self.emit({"type": "health", "elapsed": round(now - self.t0, 1), "timing": self.timing_health(),
+                           "sound": self.sound_health()})
             except Exception:
                 pass
             if self.quality_interval > 0 and now - self._last_quality >= self.quality_interval:

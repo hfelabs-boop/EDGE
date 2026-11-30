@@ -462,11 +462,36 @@ function monitorView() {
       right.append(tbl);
     } else right.append(h("p", {class: "t-small t-2"}, "No devices: keyboard and mouse only."));
     out.push(h("div", {class: "mon-grid"}, left, right));
+    const health = monHealth(M.health, !!end);
+    out.splice(1, 0, health.strip);
+    if (health.alerts.length) out.unshift(h("div", {class: "mon-warns", role: "alert"}, ...health.alerts));
     if (warns.length) out.unshift(h("div", {class: "mon-warns", role: "alert"}, ...warns.map((w) => h("div", {class: "alert warning"}, icon("warning"), h("div", {}, w)))));
     if (end && end.errors?.length) out.push(h("div", {class: "alert danger"}, icon("error"), h("div", {}, end.errors.slice(0, 3).join("; "))));
     el.replaceChildren(...out);
   };
   return {el, update};
+}
+
+/* "Timing & output" in the live console (edge/monitor.py's health event, every second): dropped frames so far and the
+ * sound output, green / amber / red with a plain message, so a broken session shows while it runs, not only on Data. */
+function monHealth(H, ended) {
+  const t = H?.timing, snd = H?.sound;
+  const TONE = {ok: "success", warning: "warning", error: "danger"};
+  const tile = (label, status, value, sub) => h("div", {class: "mon-hl " + (TONE[status] ? "s-" + TONE[status] : "s-none")},
+    h("span", {class: "dot " + (status === "ok" ? "ok" : status === "error" ? "silent" : status === "warning" ? "low" : "wait"), "aria-hidden": "true"}),
+    h("span", {class: "mon-kl"}, label), h("b", {}, value), sub ? h("span", {class: "t-caption"}, sub) : null);
+  const tVal = !t || t.status === "wait" ? "measuring…" : `${t.dropped_pct.toFixed(1)} % dropped frames`;
+  const tSub = t && t.frames ? `${t.dropped.toLocaleString()} of ${t.frames.toLocaleString()} frames late${t.refresh_hz ? ` · ${t.refresh_hz} Hz screen` : ""}` : "";
+  const sVal = !snd ? "checking…" : {ok: snd.needed ? "working" : "available", error: "no sound device", off: "no sound device", unknown: snd.needed ? "can't be checked" : "not used"}[snd.status] || snd.status;
+  const sSub = snd?.needed ? (snd.sources.length === 1 ? `for ${snd.sources[0]}` : `${snd.sources.length} things in this experiment play sound`)
+    : snd ? "this experiment plays no sounds" : "";
+  const strip = h("section", {class: "mon-health", "aria-label": "Timing & output"}, h("h3", {class: "t-small mon-h"}, "Timing & output"),
+    h("div", {class: "mon-hrow"}, tile("Screen timing", t?.status, tVal, tSub), tile("Sound", snd?.status === "off" ? "none" : snd?.status, sVal, sSub)));
+  const alerts = [];
+  if (!ended && snd?.status === "error") alerts.push(h("div", {class: "alert danger"}, icon("error"), h("div", {}, h("b", {}, "Sound: "), snd.message)));
+  if (t && (t.status === "error" || t.status === "warning"))
+    alerts.push(h("div", {class: "alert " + TONE[t.status]}, icon(t.status === "error" ? "error" : "warning"), h("div", {}, h("b", {}, "Screen timing: "), t.message)));
+  return {strip, alerts};
 }
 
 /* A short "this session will record …" summary for the Run page. */
@@ -585,7 +610,9 @@ function preflightBox(onVerdict) {
     const tone = {"go": "success", "go with warnings": "warning", "no-go": "danger"}[r.verdict] || "info";
     const word = {"go": "Ready for participants", "go with warnings": "Ready, with something to check", "no-go": "Not ready yet"}[r.verdict] || r.verdict;
     const out = [h("div", {class: "pf-verdict alert " + tone, role: "status"}, icon(tone === "success" ? "success" : tone === "danger" ? "error" : "warning"),
-      h("div", {}, h("b", {}, word), h("span", {class: "t-caption"}, ` · checked in ${r.seconds} s`)))];
+      h("div", {}, h("b", {}, word), h("span", {class: "t-caption"}, ` · checked in ${r.seconds} s`),
+        // must-fix items (no sound for an experiment with sounds): said up front, not inside a collapsed row
+        (r.must_fix || []).length ? h("div", {class: "pf-mustfix"}, h("b", {}, "Fix before a participant: "), r.must_fix.join("; ")) : null))];
     const list = h("div", {class: "pf-list"});
     // device and computer errors in plain words (§4.4); the exception text only in Expert mode
     const bw = (x) => {
@@ -601,7 +628,7 @@ function preflightBox(onVerdict) {
         h("span", {class: "pf-s t-caption"}, (bad[0] || s.items[0]) ? pfItemText(bad[0] || s.items[0], bw) : ""), icon("chev-right", "chev"));
       const sec = h("details", {class: "pf-sec s-" + status, open: s.status === "error" || s.status === "warning" ? "" : null}, summary);
       for (const it of (bad.length ? bad : s.items)) {
-        const row = h("div", {class: "pf-item l-" + it.level}, h("div", {}, pfItemText(it, bw),
+        const row = h("div", {class: "pf-item l-" + it.level}, h("div", {}, it.must_fix ? h("span", {class: "chip danger pf-must"}, "Must fix") : null, pfItemText(it, bw),
           it.detail ? h("div", {class: "t-caption"}, bw(it.detail)) : null, it.hint ? h("div", {class: "t-small pf-hint"}, bw(it.hint)) : null,
           it.crash && typeof crashBox === "function" ? crashBox(it.crash) : null));
         if (it.fixable) row.append(h("button", {type: "button", class: "btn sm", onclick: async (e) => { e.currentTarget.disabled = true; e.currentTarget.textContent = "Fixing…";
@@ -626,7 +653,7 @@ function preflightBox(onVerdict) {
     out.push(list, h("p", {class: "t-caption pf-foot"}, "Having trouble? ", h("a", {href: `/api/support_bundle?path=${encodeURIComponent(S.path)}`}, "Make a support bundle"),
       " (everything needed to ask for help, without participant data)."));
     box.replaceChildren(...out);
-    onVerdict(r.verdict);
+    onVerdict(r.verdict, r);
   };
   draw();
   return box;

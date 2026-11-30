@@ -700,13 +700,13 @@ def test_validation_explains_missing_sdks_and_wrong_settings(monkeypatch, tmp_pa
 
 
 def test_builder_offers_a_connect_it_preset_per_system():
-    js = (ROOT / "edge" / "builder" / "static" / "build.js").read_text(encoding="utf-8")
-    for label, opts in (('"g.tec Unicorn"', 'mode: "unicorn", channel_names: ["standard"]'),
-                        ('"g.tec g.USBamp / g.HIamp / g.Nautilus (g.NEEDaccess)"', 'mode: "gds", impedance_at_start: true'),
-                        ('"MindWare BioLab (markers via trigger box)"', 'trigger: "serial"'),
-                        ('"MindWare via LSL"', 'trigger: "none", lsl_type: "Physio"')):
-        i = js.index(label)
-        assert opts in js[i:i + 200], label
+    from edge.devices.menu import add_device_menu       # Add device's list (Build › Devices), made in Python
+    menu = {e["label"]: e["options"] for e in add_device_menu()}
+    for label, opts in (("g.tec Unicorn", {"mode": "unicorn", "channel_names": ["standard"]}),
+                        ("g.tec g.USBamp / g.HIamp / g.Nautilus (g.NEEDaccess)", {"mode": "gds", "impedance_at_start": True}),
+                        ("MindWare BioLab (markers via trigger box)", {"trigger": "serial"}),
+                        ("MindWare via LSL", {"trigger": "none", "lsl_type": "Physio"})):
+        assert opts.items() <= menu[label].items(), label
     from edge.devices import device_registry
     reg = device_registry()
     for opts in ({"mode": "unicorn", "channel_names": ["standard"]},

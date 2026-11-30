@@ -850,51 +850,19 @@ function addDevice(type, options = {}, idHint = null) {
   return id;
 }
 
-/* The Add device dialog (SPEC W7): groups from DEVICE_MENU and the trigger adapter's targets. */
-const DEVICE_MENU = [
-  ["Eye tracker", [["tobii", "Tobii Pro eye tracker"], ["gazepoint", "Gazepoint eye tracker"], ["lsl_inlet", "Any eye tracker on LSL", {stream_type: "Gaze"}]]],
-  ["EEG / physiology", [
-    ["gtec", "g.tec Unicorn", {mode: "unicorn", channel_names: ["standard"]}, {idHint: "eeg",
-      desc: "Unicorn Hybrid Black over Bluetooth: 8 EEG channels at 250 Hz (sites Fz C3 Cz C4 Pz PO7 Oz PO8), motion and battery. Needs the Unicorn Suite's Python API (UnicornPy) and the headset paired in Windows Bluetooth settings. Event times come from EDGE's clock: the Unicorn has no trigger input."}],
-    ["gtec", "g.tec g.USBamp / g.HIamp / g.Nautilus (g.NEEDaccess)", {mode: "gds", impedance_at_start: true, trigger_input: true, trigger: "serial"}, {idHint: "eeg",
-      desc: "Through g.NEEDaccess (pygds, installed with it; not the pygds on PyPI). Measures impedances before recording, records the digital inputs, and sends each marker's code into them through a USB trigger box: set its port."}],
-    ["gtec", "g.tec amplifier via LSL (Unicorn LSL, g.NEEDaccess LSL)", {mode: "lsl"}, {idHint: "eeg",
-      desc: "Records the stream of a g.tec LSL app. Unicorn LSL streams are recognised and their channels named."}],
-    ["mindware", "MindWare BioLab (markers via trigger box)", {trigger: "serial", pulse_ms: 10, srate: 500}, {idHint: "physio",
-      desc: "Event codes 1–255 into the BioNex Digital I/O, sample-exact. In BioLab: Configuration > Events > Synchronous Events, Event Mode Summary; set srate to BioLab's sample rate. Writes mindware_events.txt for the HRV, EDA and IMP apps."}],
-    ["mindware", "MindWare BioLab (network events, UDP)", {trigger: "udp", host: "127.0.0.1", udp_start: true}, {idHint: "physio",
-      desc: "Events over the network to BioLab 3.3+ (UDP port 1776), a few ms late. In BioLab: Configuration > Events > Network Events, UDP Events on, Trigger Mode Off, then select a file path."}],
-    ["mindware", "MindWare via LSL", {trigger: "none", lsl_type: "Physio"}, {idHint: "physio",
-      desc: "Live physiology from an LSL bridge into the session, on EDGE's clock (MindWare doesn't publish LSL itself: set the bridge's stream name or type)."}],
-    ["lsl_inlet", "Any LSL stream (EEG, physiology, motion …)", {stream_type: "EEG"}]]],
-  ["Response box & inputs", [["serial_inputs", "Button box, fMRI buttons or scanner trigger (USB)"], ["labjack", "LabJack: buttons, light sensor, TTL in and out"],
-    ["parallel_inputs", "Buttons or TTL on a parallel port"], ["voice_key", "Voice key (microphone)"]]],
-  ["Send triggers to…", [["ttl_serial", "USB trigger box (any)"], ["parallel_port", "Parallel-port TTL"]]],
-  ["Marker stream", [["lsl_markers", "LSL marker stream (LabRecorder)"], ["udp_messages", "Messages from another program (UDP)"]]],
-];
-function deviceEntries() {
-  const out = [];
-  for (const [group, list] of DEVICE_MENU) {
-    if (group === "Send triggers to…") {
-      const adapter = S.schema.devices.trigger_adapter;
-      for (const [key, t] of Object.entries(adapter?.targets || {}))
-        out.push({group, type: "trigger_adapter", label: t.name, opts: {target: key}, idHint: key.split("_")[0] + "_trig",
-          desc: `${t.wiring} Recorded in ${t.recorded_as}.`});
-    }
-    for (const [type, label, opts, meta] of list) {
-      const info = S.schema.devices[type]; if (!info) continue;
-      out.push({group, type, label, opts: opts || {}, desc: meta?.desc || info.description || "", idHint: meta?.idHint || null,
-        unavailable: info.available === false ? (info.unavailable_reason || "needs an extra package") : null});
-    }
-  }
-  if (!isSimple()) for (const type of Object.keys(S.schema.devices).filter((t) => t.startsWith("sim") || t === "mouse_gaze" || t === "ttl_loopback"))
-    out.push({group: "Simulated (for testing)", type, label: DEVICE_LABEL[type] || type, opts: {}, desc: S.schema.devices[type].description || ""});
-  return out;
+/* The Add device dialog (SPEC W7): the entries come from the server (edge/devices/menu.py, schema.device_menu), so the
+   dialog offers every kind the Kind drop-down does; a kind whose feature is off (⋯ › Preferences › Features) isn't
+   listed. Simulators are `expert`: listed in Expert mode, and found by search in Simple mode too. */
+function deviceEntries({all = false} = {}) {
+  return (S.schema.device_menu || []).filter((x) => (!x.feature || featureOn(x.feature)) && (all || !x.expert || !isSimple()))
+    .map((x) => ({group: x.group, type: x.type, label: x.label, opts: x.options || {}, desc: x.desc || "", idHint: x.id_hint || null,
+      keywords: x.keywords || "", expert: !!x.expert, unavailable: x.unavailable || null}));
 }
 function openAddDevice() {
   if (!bEditable()) return;
-  const entries = deviceEntries();
+  const entries = deviceEntries({all: true});       // Simple mode: the simulators only when a search finds them
   const groups = [...new Set(entries.map((x) => x.group))];
+  const hiddenCount = isSimple() ? entries.filter((x) => x.expert).length : 0;
   let picked = null, only = null;
   const search = h("input", {class: "input", type: "search", placeholder: "Search devices (Tobii, BioSemi, LabJack, LSL…)", "aria-label": "Search devices"});
   const chips = h("div", {class: "adddev-chips", role: "group", "aria-label": "Kind of device"});
@@ -916,7 +884,7 @@ function openAddDevice() {
     let first = null;
     for (const g of groups) {
       if (only && only !== g) continue;
-      const items = entries.filter((x) => x.group === g && (!f || `${x.label} ${x.type} ${x.desc} ${g}`.toLowerCase().includes(f)));
+      const items = entries.filter((x) => x.group === g && (f ? `${x.label} ${x.type} ${x.desc} ${x.keywords} ${g}`.toLowerCase().includes(f) : !(x.expert && isSimple())));
       if (!items.length) continue;
       const gid = "adddev-g-" + groups.indexOf(g);
       const box = h("div", {class: "adddev-group", role: "group", "aria-labelledby": gid});
@@ -927,15 +895,17 @@ function openAddDevice() {
         const lab = h("label", {class: "adddev-opt", ondblclick: () => { setPicked(x); closeDlg?.("add"); }}, r,
           h("span", {class: "tile tint-hw"}, icon(x.type === "lsl_inlet" && x.opts.stream_type === "Gaze" ? "eyetracker" : (DEVICE_ICON[x.type] || "device"))),
           h("span", {class: "adddev-txt"}, h("span", {class: "adddev-name"}, x.label, !isSimple() ? h("span", {class: "mono"}, ` ${x.type}`) : null),
-            x.unavailable ? h("span", {class: "t-caption"}, "needs setup on this computer") : null));
+            x.unavailable ? h("span", {class: "t-caption"}, "needs setup on this computer") : null,
+            x.expert && isSimple() ? h("span", {class: "t-caption"}, "usually listed in Expert mode") : null));
         box.append(lab);
         first ||= r;
       }
       list.append(h("div", {class: "t-overline adddev-head", id: gid}, g), box);
     }
     if (!list.childElementCount) list.append(h("p", {class: "t-2"}, `No device matches “${search.value}”.`));
+    if (hiddenCount && !f) list.append(h("p", {class: "pal-more"}, `${hiddenCount} simulated devices for testing in Expert mode. Search finds them all.`));
   };
-  chips.append(...groups.map((g) => h("button", {type: "button", class: "chip lg outline", "aria-pressed": "false", onclick: (e) => {
+  chips.append(...groups.filter((g) => !isSimple() || entries.some((x) => x.group === g && !x.expert)).map((g) => h("button", {type: "button", class: "chip lg outline", "aria-pressed": "false", onclick: (e) => {
     only = only === g ? null : g;
     for (const c of chips.children) c.setAttribute("aria-pressed", c === e.currentTarget && only ? "true" : "false");
     draw();
@@ -948,6 +918,9 @@ function openAddDevice() {
     onOpen: (dlg, close) => { dlgEl = dlg; closeDlg = close; dlg.classList.add("adddev-dialog"); }})
     .then((v) => { if (v === "add" && picked) addDevice(picked.type, {...picked.opts}, picked.idHint || null); });
 }
+EDGE.on("features", async () => {      // a feature turned on or off (e.g. Cameras): the server's list follows it
+  try { const sc = await api("/api/schema"); if (S.schema) S.schema.device_menu = sc.device_menu; } catch { /* keep the old list */ }
+});
 /* Kept name (SPEC §6.6): the old 35-item device menu now opens the Add device dialog. */
 function deviceMenu() { openAddDevice(); }
 
