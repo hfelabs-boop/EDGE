@@ -2,6 +2,25 @@
 
 **Date:** 2026-11-30 · **Version evaluated:** `main` @ 814e7c1 · **Method:** Nielsen's 10 heuristics, severity 0–4
 
+## Status
+
+The 10 major issues (U-01 to U-10) are **fixed**. All of the work landed together on 2026-11-30.
+
+| Issue | Fix |
+|---|---|
+| U-01 Timeline | The ruler sits above the bars on the same scale, and tick labels are thinned when there isn't room. The cause was an unscoped library CSS rule. |
+| U-02 Correct answer that can't be given | A new error in Check, validate and preflight, with a one-click "Add y to the keys". The test-run verdict warns instead of "passed". |
+| U-03 Saving | Autosave (on by default, can be turned off in Preferences). The YAML view keeps the draft and shows parse errors inline, on the right line. Home marks unsaved changes. |
+| U-04 Unreadable files | Home and Open… list them with "Open the text to fix it". Import recognises EDGE YAML. |
+| U-05 Live console | A "Timing & output" health strip. No sound device is a must-fix item before a real session of an experiment that plays sounds. |
+| U-06 Export all sessions | The scope is explicit. Merged files have a `dry_run` column, test runs are named `test-01`, and errors use plain words. |
+| U-07 History | Each version has a change summary, times show seconds, the current version is marked, Restore shows a preview, and Restore can be undone. |
+| U-08 Cameras | Add device lists every kind, follows the feature switches, and search finds Expert-only kinds. |
+| U-09 Trial-list link | The source chip is always visible inside a trial list. "Not used yet: link it…" is on the column header. |
+| U-10 Picture file names | Bare names resolve in `images/`, `sounds/` and `videos/`. Empty cells are flagged, and names that match in more than one folder are reported. |
+
+The severity 2 and 1 issues are still open.
+
 ## Method
 
 Three evaluators worked independently. Each one drove the real builder in Chromium with Playwright, using real clicks and key presses. Each started from a fresh config, so the defaults were Simple mode with the assistant off. Every screen was checked at 1440×900 and at 1024×700, in light and dark mode.
