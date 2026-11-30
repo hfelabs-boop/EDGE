@@ -49,6 +49,7 @@ def analyze_session(path: str | Path) -> dict[str, Any]:
     rep["display_latency"] = _light_sensor(root, flip_events)
     rep["audio_latency"] = _sound_sensor(root, events)
     rep["cameras"] = _cameras(meta)
+    rep["answers"] = _answer_problems(root, meta) if meta.get("dry_run") else []
     rep["verdict"] = _verdict(rep)
     return rep
 
@@ -338,6 +339,52 @@ def _marker_error(e: dict[str, Any], t: float, device: str) -> float:
     return 0.0 if lo <= t <= hi else (t - lo if t < lo else t - hi)
 
 
+def _answer_problems(root: Path, meta: dict[str, Any]) -> list[str]:
+    """A test run whose virtual participant could not be right: a correct answer that can't be given (noted while
+    it ran), or a response scored wrong on every trial, or on every trial of a trial-list row, although the virtual
+    participant answers correctly most of the time. Each in words, for the verdict."""
+    import math
+    out = []
+    said = set()
+    for u in meta.get("unanswerable") or []:
+        if not isinstance(u, dict):
+            continue
+        said.add(str(u.get("item")))
+        vals = [str(v) for v in u.get("values") or []]
+        out.append(f"the correct answer{'s' if len(vals) > 1 else ''} {', '.join(repr(v) for v in vals)} of "
+                   f"'{u.get('item')}' on screen '{u.get('screen')}' can't be given (participants may only answer "
+                   f"{', '.join(map(str, u.get('allowed') or []))}), so {u.get('trials')} trial(s) were scored wrong: "
+                   "add the answer to the allowed keys, or correct it")
+    vp = meta.get("virtual_participant") or {}
+    try:
+        p_wrong = 1 - float(vp.get("accuracy", 0.9)) * float(vp.get("respond_prob", 0.98))
+    except (TypeError, ValueError):
+        p_wrong = 0.12
+    if p_wrong >= 0.5:
+        return out                              # a virtual participant who is mostly wrong on purpose
+    # a row is flagged only when chance alone (a virtual participant who is usually right) can't explain it
+    n_min = max(3, math.ceil(math.log(1e-4) / math.log(p_wrong))) if p_wrong > 0 else 3
+    scores: dict[str, dict[Any, list[int]]] = {}
+    for r in _jsonl(root / "trials.jsonl"):
+        lp = r.get("loop") or None
+        row = (lp, r.get(f"{lp}.row")) if lp else (None, None)
+        for k, v in r.items():
+            if k.endswith(".corr") and v in (0, 1) and not isinstance(v, bool) and k[:-5] not in said:
+                scores.setdefault(k[:-5], {}).setdefault(row, []).append(int(v))
+    for item, by_row in scores.items():
+        every = [x for xs in by_row.values() for x in xs]
+        if len(every) >= 3 and not any(every):
+            out.append(f"no answer to '{item}' was scored correct in {len(every)} trials: check its correct answer")
+            continue
+        dead = sorted(((str(lp), n) for (lp, n), xs in by_row.items()
+                       if lp and isinstance(n, int) and len(xs) >= n_min and not any(xs)))
+        if dead:
+            rows = ", ".join(str(n + 1) for _, n in dead[:8]) + (" …" if len(dead) > 8 else "")
+            out.append(f"no answer to '{item}' was scored correct in trial-list row{'s' if len(dead) > 1 else ''} "
+                       f"{rows} of '{dead[0][0]}': check the correct answer there")
+    return out
+
+
 def _verdict(rep: dict[str, Any]) -> list[str]:
     notes = []
     if rep.get("incomplete") == "damaged":
@@ -390,6 +437,8 @@ def _verdict(rep: dict[str, Any]) -> list[str]:
     al = rep.get("audio_latency")
     if al and al.get("sd_ms", 0) > 5:
         notes.append(f"WARNING: audio latency varies by {al['sd_ms']} ms (microphone); sound onsets are not precise")
+    for a in rep.get("answers") or []:
+        notes.append(f"WARNING: {a}")
     for c in (rep.get("measures") or {}).get("checks", []):
         notes.append(f"WARNING: {c['message']}")
     for w in rep.get("warnings") or []:

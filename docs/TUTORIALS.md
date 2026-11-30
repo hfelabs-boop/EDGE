@@ -450,7 +450,8 @@ looked around.
 
 **Export** (top right of the session) writes this session as CSV, Excel, TSV, JSON or BIDS.
 **Export all sessions** (under the list) merges every participant into one table (CSV + Excel) or
-one BIDS folder. A message says where the files went, with **Show the files**.
+one BIDS folder: choose **Participants only** unless you want your test runs in the table too. A message
+says where the files went, with **Show the files**.
 
 Press **Next**.
 

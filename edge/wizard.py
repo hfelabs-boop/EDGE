@@ -262,7 +262,8 @@ def build_experiment(answers: dict[str, Any] | None = None, notes: list[str] | N
         or (["left", "right"] if rkind == "buttons" else ["f", "j"])
     resp["keys"] = keys
     if has_correct:
-        bad = sorted({i["correct"] for i in items} - set(keys) - {""})
+        from .pitfalls import missing_answers      # the same check as the experiment's (Problems, validate)
+        bad = sorted(missing_answers([i["correct"] for i in items], keys))
         if bad:
             def _and(xs: list[str]) -> str:
                 return xs[0] if len(xs) == 1 else ", ".join(xs[:-1]) + " and " + xs[-1]

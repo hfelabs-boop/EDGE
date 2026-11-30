@@ -14,6 +14,8 @@ Timing model
 
 from __future__ import annotations
 
+import re
+from pathlib import Path
 from typing import Any, Iterable
 
 from . import expressions
@@ -632,6 +634,31 @@ def _participant_index(participant: dict[str, Any]) -> int:
     return int(digits) if digits else sum(map(ord, pid))
 
 
+TEST_PARTICIPANT = re.compile(r"^test-(\d+)(?:_|$)")
+
+
+def dry_run_participant_id(data_dir: str | Path) -> str:
+    """The participant id of a test run's virtual participant: test-01, test-02 … (the next one free in
+    ``data_dir``). Test runs made before EDGE named them this way are '001' etc.; their session.json says dry_run."""
+    import json
+    n = 0
+    try:
+        folders = [d for d in Path(data_dir).iterdir() if d.is_dir()]
+    except OSError:
+        folders = []
+    for d in folders:
+        m = TEST_PARTICIPANT.match(d.name)
+        if not m:                 # a folder name pattern without the participant first: ask session.json
+            try:
+                pid = (json.loads((d / "session.json").read_text(encoding="utf-8")).get("participant") or {})
+                m = TEST_PARTICIPANT.match(str(pid.get("participant", "")))
+            except (OSError, ValueError, AttributeError):
+                m = None
+        if m:
+            n = max(n, int(m.group(1)))
+    return f"test-{n + 1:02d}"
+
+
 def run_experiment(exp: Experiment, backend: str = "pyglet", participant: dict[str, Any] | None = None,
                    dry_run: bool = False, data_dir: str | None = None, simulate_devices: bool | None = None,
                    virtual_participant: Any = None, log=print, **backend_kw: Any) -> dict[str, Any]:
@@ -650,6 +677,9 @@ def run_experiment(exp: Experiment, backend: str = "pyglet", participant: dict[s
             simulate_devices = True
         if data_dir is None:
             data_dir = str(exp.base_dir / exp.settings["data"]["dir"] / "dry_runs")
+        if not (participant or {}).get("participant"):
+            # never "001": a test run's virtual participant can't be mistaken for a real one in merged data
+            participant = {**(participant or {}), "participant": dry_run_participant_id(data_dir)}
     if backend == "headless-realtime":
         backend, backend_kw["realtime"] = "headless", True
     if backend == "headless" and "size" not in backend_kw:

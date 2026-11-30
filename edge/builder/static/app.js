@@ -977,6 +977,16 @@ function gotoIssue(i) {
   if (w.startsWith("settings")) return openExperimentSettings();
   if (w.startsWith("measures")) return EDGE.go("measures");
 }
+/* A one-click fix the check offers ({label, set: {where: "routines.<screen>.<item>", prop, value}}): one undo step. */
+function applyIssueFix(i) {
+  const f = i.fix?.set || {}, m = String(f.where || "").match(/^routines\.([^.[]+)\.([^.[]+)$/);
+  const c = m && S.exp.routines[m[1]] && findComp(m[1], m[2]);
+  if (!c || !f.prop) { toast("This can't be fixed automatically any more: use Go there."); return; }
+  c[f.prop] = f.value;
+  commit(i.fix.label || "Fix a problem");
+  toast("Fixed. Ctrl+Z undoes it.");
+  clearTimeout(_vt); validate();      // the list updates at once
+}
 function assistantApi() {
   try { if (window.Assistant) return window.Assistant; if (typeof Assistant !== "undefined") return Assistant; } catch { /* not loaded */ }
   return null;
@@ -1007,6 +1017,7 @@ function problemsList({compact = false} = {}) {
         h("div", {class: "acts"},
           where ? h("span", {class: "chip loc"}, where) : null, h("span", {class: "grow"}),
           t.action ? h("button", {class: "btn sm", onclick: t.action.run}, t.action.label) : null,
+          i.fix?.set ? h("button", {class: "btn sm primary", onclick: () => applyIssueFix(i)}, i.fix.label || "Fix it") : null,
           canGo ? h("button", {class: "btn sm", onclick: () => gotoIssue(i)}, "Go there") : null,
           assistantReady() && lvl !== "todo" ? h("button", {class: "btn sm assistant-outline", onclick: () => { closeProblems(); assistantApi().fixIssue(i); }}, icon("assistant"), "Ask the assistant") : null)));
     }
@@ -1227,7 +1238,7 @@ function renderResults(r) {
     kpi((r.summary.errors || []).length, "errors")));
   for (const v of rep.verdict || []) {
     const ok = v.startsWith("OK");
-    card.append(h("div", {class: "alert " + (ok ? "success" : "warning")}, icon(ok ? "success" : "warning"), h("div", {}, cap(v.replace(/^OK:\s*/, "").replace(/synchronization/g, "synchronisation")) + (ok ? "." : ""))));
+    card.append(h("div", {class: "alert " + (ok ? "success" : "warning")}, icon(ok ? "success" : "warning"), h("div", {}, cap(v.replace(/^(OK|WARNING|NOTE):\s*/i, "").replace(/synchronization/g, "synchronisation")) + (ok ? "." : ""))));
   }
   const mv = rep.measures?.values || [];
   if (mv.length && typeof fmtMeasure === "function") {
@@ -1501,15 +1512,25 @@ function dataTable(columns, rows, dict = {}) {
     h("tbody", {}, rows.map((r) => h("tr", {}, columns.map((c) => h("td", {class: numeric.has(c) ? "num" : null}, fmtCell(r[c])))))));
 }
 function exportMenu(anchor, path) {
-  const run = (p, f) => () => exportData(p, f);
+  const run = (p, f, tests = false) => () => exportData(p, f, tests);
   const items = path ? [{head: "This session"}, {label: "CSV", run: run(path, ["csv"])}, {label: "Excel", run: run(path, ["xlsx"])},
     {label: "SPSS (.sav)", run: run(path, ["sav"])}, {label: "R (.rds and .RData)", run: run(path, ["rds", "rdata"])},
     {label: "TSV", run: run(path, ["tsv"])}, {label: "JSON", run: run(path, ["json"])}, {label: "BIDS", run: run(path, ["bids"])}, {sep: true}] : [];
   // all sessions of the open experiment (its data folder), named after it; every experiment only when asked
   const all = D.allExp || !S.path || S.noDoc ? "." : sessionDir() + String((S.exp.settings?.data || {}).dir || "data").replace(/^\.\/|\/+$/g, "");
-  items.push(all === "." ? {head: "All sessions, every experiment in this folder"} : {head: "All sessions of", name: docName()},
-    {label: "CSV + Excel", run: run(all, ["csv", "xlsx"])}, {label: "SPSS (.sav)", run: run(all, ["sav"])},
-    {label: "R (.rds and .RData)", run: run(all, ["rds", "rdata"])}, {label: "BIDS", run: run(all, ["bids"])});
+  // which sessions go in is said, never taken from the selected tab: participants only, or with the test runs too
+  const mine = (D.sessions || []).filter((s) => !s.error && sessionBelongs(s));
+  const nReal = mine.filter((s) => !s.dry_run).length, nTests = mine.length - nReal;
+  const formats = (tests) => [{label: "CSV + Excel", run: run(all, ["csv", "xlsx"], tests)}, {label: "SPSS (.sav)", run: run(all, ["sav"], tests)},
+    {label: "R (.rds and .RData)", run: run(all, ["rds", "rdata"], tests)}, {label: "BIDS", run: run(all, ["bids"], tests)}];
+  items.push(all === "." ? {head: "All sessions, every experiment in this folder"} : {head: "All sessions of", name: docName()});
+  if (!nTests) items.push(...(nReal ? formats(false) : [{label: "Nothing to export yet: no sessions", disabled: true}]));
+  else {
+    items.push(nReal ? {label: `Participants only (${countWord(nReal, "session")})`, items: formats(false)}
+      : {label: "Participants only: none yet", disabled: true, title: "No sessions with participants have been recorded yet"});
+    items.push({label: nReal ? `Participants and ${countWord(nTests, "test run")}` : `Only the ${countWord(nTests, "test run")}`,
+      title: "Test runs and your own tries are marked in a dry_run column (1 = test run, 0 = participant)", items: formats(true)});
+  }
   ui.menu(anchor, items, {placement: "bottom-end"});
 }
 function commonFolder(files) {
@@ -1519,10 +1540,10 @@ function commonFolder(files) {
   for (let i = 0; i < parts[0].length; i++) { const p = parts[0][i]; if (parts.every((x) => x[i] === p)) out.push(p); else break; }
   return out.join("/") + "/";
 }
-async function exportData(path, formats) {
+async function exportData(path, formats, tests = false) {
   const busy = toast("Exporting…", 30000);
   let files;
-  try { files = (await api("/api/export", {path, formats, dry_runs: D.filter !== "participants"})).files; }
+  try { files = (await api("/api/export", {path, formats, dry_runs: tests})).files; }
   catch (e) { busy.close(); return toast(`Export failed: ${e.message}`, {tone: "danger", ms: 8000}); }
   busy.close();
   const folder = commonFolder(files);
