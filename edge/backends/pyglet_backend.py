@@ -391,9 +391,8 @@ class PygletBackend(Backend):
     def load_image(self, src: str):
         import pyglet
         if src not in self._images:
-            path = Path(src)
-            if not path.is_absolute():
-                path = self.base_dir / path
+            from ..mediapaths import media_path
+            path = media_path(self.base_dir, src)     # a bare name is also looked up in images/, sounds/, videos/
             img = pyglet.image.load(str(path))
             img.anchor_x, img.anchor_y = img.width // 2, img.height // 2
             self._images[src] = img
@@ -408,9 +407,8 @@ class PygletBackend(Backend):
                 self._sounds[key] = pyglet.media.StaticSource(
                     pyglet.media.synthesis.Sine(float(kw.get("duration", 0.2)), frequency=float(source)))
             else:
-                path = Path(source)
-                if not path.is_absolute():
-                    path = self.base_dir / path
+                from ..mediapaths import media_path
+                path = media_path(self.base_dir, str(source))
                 self._sounds[key] = pyglet.media.load(str(path), streaming=False)
         return self._sounds[key]
 

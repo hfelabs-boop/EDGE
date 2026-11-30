@@ -38,9 +38,8 @@ class PygletMovie:
         import pyglet
         self.b = backend
         self.props = dict(props)
-        path = Path(str(props.get("movie") or ""))
-        if not path.is_absolute():
-            path = Path(backend.base_dir) / path
+        from ..mediapaths import media_path
+        path = media_path(backend.base_dir, str(props.get("movie") or ""))
         self.path = path
         if not path.is_file():
             raise FileNotFoundError(f"video not found: {props.get('movie')}")

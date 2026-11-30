@@ -35,8 +35,8 @@ class HeadlessStim(Stim):
         src = self.props.get("image")
         if not isinstance(src, str) or not src:
             return None
-        path = Path(src) if Path(src).is_absolute() else Path(self.backend.base_dir) / src
-        return image_size(path)
+        from ..mediapaths import media_path
+        return image_size(media_path(self.backend.base_dir, src))
 
 
 class HeadlessBackend(Backend):

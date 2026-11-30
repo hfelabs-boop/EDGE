@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import expressions
+from ..mediapaths import media_path
 from .stimuli import _VISUAL_COMMON, VisualComponent
 
 FALLBACK_SECONDS = 5.0      # Test runs of a video whose length can't be read, without a duration
@@ -70,7 +71,7 @@ class Movie(VisualComponent):
         base = Path(exp.base_dir)
         seen: set[tuple[str, str]] = set()
         for f in dict.fromkeys(files):
-            p = Path(f) if Path(f).is_absolute() else base / f
+            p = media_path(base, f)
             if not p.exists():
                 continue                      # "video not found" comes from the file checks (pitfalls)
             for level, msg, hint in video_problems(p):

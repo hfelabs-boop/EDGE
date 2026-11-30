@@ -404,11 +404,12 @@ function field(name, p, value, onChange, opts = {}) {
 /* The value-source token and its menu (W8): same on every trial · from the trial list ▸ · new column… · formula. */
 function inspSourceButton({name, prop, label, type, p, value, col, cols, source, rid, onChange, commitValue}) {
   const words = {fixed: "Same on every trial", column: "Trial list", formula: "Formula"}[source];
-  const b = h("button", {type: "button", class: "srcbtn " + source, "aria-haspopup": "menu", "aria-expanded": "false", "data-fkey": "src:" + prop,
+  // inside a trial list the token always shows (with ▾), so "From the trial list" can be found without hovering
+  const b = h("button", {type: "button", class: "srcbtn " + source + (cols.length ? " in-list" : ""), "aria-haspopup": "menu", "aria-expanded": "false", "data-fkey": "src:" + prop,
     "aria-label": `${label}: ${source === "fixed" ? "the same on every trial" : source === "column" ? `from the trial list column “${col}”` : "a formula"}. Change where the value comes from`,
     title: `${words}: where the value comes from`},
   source === "column" ? icon("loop") : source === "formula" ? icon("code") : h("span", {class: "src-compact", "aria-hidden": "true"}, icon("more")),
-  h("span", {class: "src-words"}, words));
+  h("span", {class: "src-words"}, words), cols.length && source === "fixed" ? icon("chev-down", "src-chev") : null);
   b.onclick = () => {
     if (!inspEditable()) return;
     const items = [{head: "Value comes from"},
