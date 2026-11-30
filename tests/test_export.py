@@ -137,7 +137,9 @@ def test_merge_many_participants(tmp_path):
     assert res["sessions"] == 3 and res["participants"] == 3 and res["trials"] == 30 and res["rows"] == 33
     trials = list(csv.DictReader((tmp_path / "merged" / "all_trials.csv").open(encoding="utf-8-sig")))
     assert {r["participant"] for r in trials} == {"001", "002", "003"}
-    assert list(trials[0])[:3] == ["experiment", "session_folder", "participant"]
+    # these sessions are virtual participants saved next to real data: a dry_run column marks them (U-06)
+    assert list(trials[0])[:4] == ["experiment", "session_folder", "dry_run", "participant"]
+    assert {r["dry_run"] for r in trials} == {"1"}
     summary = list(csv.DictReader((tmp_path / "merged" / "all_summary.csv").open(encoding="utf-8-sig")))
     assert sum(r["factor"] == "(all)" for r in summary) == 3
     with zipfile.ZipFile(tmp_path / "merged" / "all.xlsx") as z:

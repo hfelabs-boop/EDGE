@@ -1166,6 +1166,9 @@ def merged_tables(sessions: list[SessionTables], layout: str = "wide"
     sum_cols: list[list[str]] = []
     meas_rows: list[dict[str, Any]] = []
     col_order: list[str] = []
+    # test runs merged with participants (when asked for): a dry_run column says which rows are a virtual participant's
+    tests = any(_is_test(st) for st in sessions)
+    ids = ["session_folder"] + (["dry_run"] if tests else [])
     for st in sessions:
         cols, rows = wide_trials(st)
         if layout == "long":
@@ -1175,35 +1178,55 @@ def merged_tables(sessions: list[SessionTables], layout: str = "wide"
         else:
             lcols, lrows = cols, [dict(r) for r in rows]
         col_order += [c for c in lcols if c not in col_order]
+        tag = {"session_folder": st.name, **({"dry_run": int(_is_test(st))} if tests else {})}
         for r in lrows:
-            r["session_folder"] = st.name
+            r.update(tag)
         all_rows += lrows
         scols, srows, _ = summarize(st)
         sum_cols.append(scols)
-        sum_rows += [{"session_folder": st.name, **r} for r in srows]
+        sum_rows += [{**tag, **r} for r in srows]
         if _declared(st):
             mcols, mrows = measures_table(st, rows)
             meas_cols.append(mcols)
-            meas_rows += [{"session_folder": st.name, **r} for r in mrows]
+            meas_rows += [{**tag, **r} for r in mrows]
         sess_rows.append(timing_row(st))
         for e in data_dictionary(st, lcols, lrows):
             dd_by_col.setdefault(e["column"], e)       # descriptions; the numbers are recomputed below
     # stable global order: group, then first appearance
     first = sessions[0]
     col_order = sorted(col_order, key=lambda c: (GROUP_ORDER.index(classify(c, first)), col_order.index(c)))
-    col_order.insert(1, "session_folder")
+    col_order[1:1] = ids
     dd_by_col["session_folder"] = {"column": "session_folder", "group": "id", "units": "",
                                    "description": "Session folder the row came from"}
+    dd_by_col["dry_run"] = {"column": "dry_run", "group": "id", "units": "",
+                            "description": "1 = a test run with a virtual participant (not a real participant), "
+                                           "0 = a real session"}
     dictionary = [_with_stats(dd_by_col[c], [r.get(c) for r in all_rows]) for c in col_order if c in dd_by_col]
-    tables = {"trials": (col_order, all_rows), "summary": (["session_folder"] + _union(sum_cols), sum_rows),
+    tables = {"trials": (col_order, all_rows), "summary": (ids + _union(sum_cols), sum_rows),
               "dictionary": (DICT_COLS, dictionary), "sessions": (_union([list(r) for r in sess_rows]), sess_rows)}
     if meas_rows:
-        tables["measures"] = (["session_folder"] + _union(meas_cols), meas_rows)
+        tables["measures"] = (ids + _union(meas_cols), meas_rows)
     return tables
 
 
 def _safe_name(text: str) -> str:
     return re.sub(r"[^\w.-]+", "_", str(text)).strip("_") or "edge"
+
+
+def _is_test(st: SessionTables) -> bool:
+    """A test run (virtual participant) or a Try it: never a real participant, whatever its participant id."""
+    try:
+        return bool(st.meta.get("dry_run")) or "dry_runs" in Path(st.root).resolve().parts
+    except OSError:
+        return bool(st.meta.get("dry_run"))
+
+
+class NoSessions(FileNotFoundError):
+    """Nothing to export; ``tests``: how many test runs were left out (0: there are none either)."""
+
+    def __init__(self, message: str, tests: int = 0):
+        super().__init__(message)
+        self.tests = tests
 
 
 def export_many(path: str | Path, formats: Iterable[str] = ("csv", "xlsx"), out_dir: str | Path | None = None,
@@ -1216,9 +1239,9 @@ def export_many(path: str | Path, formats: Iterable[str] = ("csv", "xlsx"), out_
     roots = find_sessions(path, include_dry_runs)
     if not roots:
         tests = [] if include_dry_runs else find_sessions(path, True)
-        raise FileNotFoundError(f"no EDGE sessions found under {path}"
-                                + (f": only {len(tests)} test run(s) (dry runs); include them with --include-dry-runs"
-                                   if tests else ""))
+        raise NoSessions(f"no EDGE sessions found under {path}"
+                         + (f": only {len(tests)} test run(s) (dry runs); include them with --include-dry-runs"
+                            if tests else ""), tests=len(tests))
     sessions, skipped = [], []
     for r in roots:
         try:
@@ -1256,7 +1279,7 @@ def export_many(path: str | Path, formats: Iterable[str] = ("csv", "xlsx"), out_
         if name:
             stem = name if len(groups) == 1 else f"{name}_{_safe_name(exp_name)}"
         else:
-            stem = f"{_safe_name(exp_name)}_all_{datetime.now():%Y%m%d}"
+            stem = f"{_safe_name(exp_name)}_all{'_with_test_runs' if include_dry_runs else ''}_{datetime.now():%Y%m%d}"
         files += _write_all(tables, formats, out, stem, sts, notes)
     participants = {(str(st.meta.get("experiment")), str((st.meta.get("participant") or {}).get("participant")))
                     for st in sessions}

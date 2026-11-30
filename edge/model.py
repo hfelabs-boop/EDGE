@@ -686,13 +686,18 @@ class Issue:
     where: str
     message: str
     hint: str = ""
+    # a change that fixes it, for a one-click fix in the builder: {"label", "set": {"where", "prop", "value"}}
+    fix: dict[str, Any] | None = None
 
     def __str__(self) -> str:
         s = f"[{self.level.upper()}] {self.where}: {self.message}"
         return s + (f" ({self.hint})" if self.hint else "")
 
-    def to_dict(self) -> dict[str, str]:
-        return {"level": self.level, "where": self.where, "message": self.message, "hint": self.hint}
+    def to_dict(self) -> dict[str, Any]:
+        d: dict[str, Any] = {"level": self.level, "where": self.where, "message": self.message, "hint": self.hint}
+        if self.fix:
+            d["fix"] = self.fix
+        return d
 
 
 MAX_TRIALS = 1_000_000

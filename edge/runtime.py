@@ -184,6 +184,8 @@ class Session:
         self.dropped_frames = 0
         self.errors: list[str] = []
         self.warnings: list[str] = []       # not failures, but things that affect timing or data quality
+        # test runs: correct answers the virtual participant could not give ("screen.item" -> values, allowed)
+        self.unanswerable: dict[str, dict[str, Any]] = {}
         self.system_checks: list[dict[str, Any]] = []
         self.crash: dict[str, Any] | None = None     # structured report of the error that stopped the session
         self.aborted = False
@@ -337,7 +339,29 @@ class Session:
 
     def notify_response_window(self, component: Any, allowed: Any, correct: Any) -> None:
         if self.virtual_participant is not None and hasattr(self.backend, "press"):
+            self._note_unanswerable(component, allowed, correct)
             self.virtual_participant.respond(component, allowed, correct, self.backend)
+
+    def _note_unanswerable(self, component: Any, allowed: Any, correct: Any) -> None:
+        """A test run notes a correct answer no one can give (a key that isn't among the allowed keys): every
+        such trial is scored wrong, and the test run's verdict says so instead of "OK"."""
+        from .pitfalls import missing_answers
+        kind = getattr(component, "type_name", "")
+        if kind not in ("keyboard", "device_response", "gamepad", "mouse") or not isinstance(allowed, (list, tuple)) \
+                or not allowed or isinstance(correct, (bool, list, dict)):
+            return
+        if kind == "mouse" and not (getattr(component, "swipes", None) or component.p.get("clickable")):
+            return
+        bad = missing_answers([correct], [str(a) for a in allowed], exact=True)
+        if not bad:
+            return
+        rid = getattr(getattr(getattr(component, "run", None), "routine", None), "id", "") or ""
+        key = f"{rid}.{component.spec.id}" if rid else str(component.spec.id)
+        note = self.unanswerable.setdefault(key, {"screen": rid, "item": component.spec.id, "values": [],
+                                                  "allowed": [str(a) for a in allowed], "trials": 0})
+        note["trials"] += 1
+        if bad[0] not in note["values"]:
+            note["values"].append(bad[0])
 
     # ------------------------------------------------------------------ frames
     def flip(self, routine: str = "") -> float:
@@ -563,6 +587,7 @@ class Session:
             "variables": {k: v for k, v in self.vars.items() if isinstance(v, (int, float, str, bool, type(None)))},
             "errors": self.errors,
             "warnings": self.warnings,
+            **({"unanswerable": list(self.unanswerable.values())} if self.unanswerable else {}),
             "display": _jsonable(getattr(self.backend, "diagnostics", {}) or {}),
             "gamma": getattr(self, "gamma", None),
             "system_checks": self.system_checks,

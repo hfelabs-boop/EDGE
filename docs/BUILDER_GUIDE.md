@@ -513,7 +513,8 @@ too: turn them off for the day (Windows: Do not disturb; macOS: Focus).
 **Data** lists the sessions of this experiment: **Participants**, **Tests & tries** (test runs and your own tries)
 or **All**. Click a session for its **Trials** table, the **Summary** per condition and **What each column means**.
 **Export** writes this session as CSV, Excel, TSV, JSON or BIDS; **Export all sessions** merges every participant
-into one table (CSV + Excel) or one BIDS folder. A message says where the files went (**Show the files**). See
+into one table (CSV + Excel) or one BIDS folder. Once there are test runs, it asks which: **Participants only**, or
+**Participants and N test runs** (with a `dry_run` column saying which rows are the virtual participant's). A message says where the files went (**Show the files**). See
 [Data](DATA.md).
 
 ## Devices

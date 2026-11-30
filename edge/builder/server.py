@@ -485,12 +485,18 @@ class BuilderApp:
             raise BadRequest(str(e)) from None
 
     def export(self, rel: str, formats: list[str], layout: str, include_dry_runs: bool) -> dict[str, Any]:
-        from ..export import export_many, export_session
+        from ..export import NoSessions, export_many, export_session
         p = self.safe_path(rel)
         if (p / "session.json").exists():
             files = export_session(p, formats, None, layout)
         else:
-            files = [Path(f) for f in export_many(p, formats, None, include_dry_runs, layout=layout)["files"]]
+            try:
+                files = [Path(f) for f in export_many(p, formats, None, include_dry_runs, layout=layout)["files"]]
+            except NoSessions as e:     # in the builder's words: no folder paths, no command-line options
+                raise BadRequest("There are no participant sessions to export yet"
+                                 + (f": so far there {'is' if e.tests == 1 else 'are'} only {e.tests} test "
+                                    f"run{'' if e.tests == 1 else 's'}. To export {'it' if e.tests == 1 else 'them'}, "
+                                    "choose the test runs in the Export all sessions menu." if e.tests else ".")) from None
         return {"files": [str(Path(f).resolve().relative_to(self.root)) for f in files]}
 
     def experiment(self, data: dict[str, Any], rel: str | None):

@@ -6,6 +6,8 @@
 * picture / sound / page files that don't exist, including every file named in a trial list (a bare name is also
   looked up in images/, sounds/ and videos/, as the runtime does: edge.mediapaths), and empty trial-list cells for a
   picture or video
+* a correct answer participants can't give (a correct key that isn't among the allowed keys): every such trial
+  is scored wrong, while the experiment otherwise runs normally
 """
 
 from __future__ import annotations
@@ -145,6 +147,7 @@ def pitfall_issues(exp) -> list:
     issues: list = []
     issues += frame_issues(exp)
     issues += file_issues(exp)
+    issues += answer_issues(exp)
     return issues
 
 
@@ -330,4 +333,134 @@ def _file_list_issues(Issue, base: Path, where: str, files: Iterable[str], ctype
             out.append(Issue("warning", where, f"compressed audio ({Path(comp[0]).suffix}): MP3/AAC/OGG files start with a few "
                              "to ~50 ms of encoder silence and need decoding, so the sound starts later than its onset time",
                              hint="convert timed sounds to WAV (e.g. in Audacity: File → Export → WAV)"))
+    return out
+
+
+# ============================================================================ correct answers
+def _answer_name(v: Any) -> str:
+    """A key / button / input name as a response has it (``Enter`` -> ``return``): how answers are compared."""
+    from .components.responses import KEY_ALIASES
+    k = str(v).strip().lower()
+    return KEY_ALIASES.get(k, k)
+
+
+def is_no_answer(v: Any) -> bool:
+    """'none' or empty: not responding is the correct answer (a no-go trial)."""
+    return v is None or str(v).strip().lower() in ("", "none")
+
+
+def missing_answers(answers: Iterable[Any], allowed: Iterable[Any], exact: bool = False) -> list[str]:
+    """The correct answers that are not among the allowed ones (no-go answers aside), each once, in order.
+    Shared by the wizard, the experiment check and the test run. ``exact``: compared as a response compares them
+    (``R`` is not ``r``); otherwise spelling (``Enter``, ``F``) is left to the key-name check."""
+    name = str if exact else _answer_name
+    ok = {name(a) for a in allowed}
+    out: list[str] = []
+    for a in answers:
+        if is_no_answer(a) or name(a) in ok or str(a) in out:
+            continue
+        out.append(str(a))
+    return out
+
+
+def _allowed_answers(c) -> tuple[list[str] | None, str, str | None]:
+    """What a response component accepts, what they are in words, and the property a fix adds to:
+    (names, words, prop), or (None, '', None) when anything goes or it can't be known before running."""
+    from . import expressions
+    from .components.responses import _key_list
+    p = c.props
+
+    def names(v: Any) -> list[str] | None:
+        if expressions.is_expr(v):
+            return None
+        lst = _key_list(v)
+        if lst is None or any(expressions.is_expr(x) for x in lst):
+            return None
+        return lst
+    if c.type == "keyboard":
+        return names(p.get("keys")), "keys participants may press", "keys"
+    if c.type == "gamepad":
+        return names(p.get("buttons")), "gamepad buttons that count", "buttons"
+    if c.type == "device_response":
+        return names(p.get("inputs")), "inputs that count", "inputs"
+    if c.type == "mouse":
+        sw = p.get("swipe")
+        sw = [sw] if isinstance(sw, str) and not expressions.is_expr(sw) else sw
+        if isinstance(sw, list) and sw:
+            return names(sw), "swipe directions", None
+        if p.get("clickable"):
+            return names(p.get("clickable")), "things that can be clicked", None
+    return None, "", None
+
+
+def _rows_of(exp, loops: list, col: str) -> list[tuple[str, int, Any]] | None:
+    """(trial list, row number from 1, value) of a column in the loops around a routine; None if no loop has it
+    or a trial list can't be read."""
+    from .conditions import load_conditions
+    out: list[tuple[str, int, Any]] = []
+    for lp in loops:
+        if lp.staircase or lp.conditions is None or (isinstance(lp.conditions, str) and lp.conditions.startswith("$")):
+            continue
+        try:
+            rows = load_conditions(lp.conditions, exp.base_dir)
+        except Exception:
+            return None
+        out += [(lp.id, i, r[col]) for i, r in enumerate(rows, 1) if col in r]
+    return out or None
+
+
+def _and(xs: list[str]) -> str:
+    return xs[0] if len(xs) == 1 else ", ".join(xs[:-1]) + " and " + xs[-1]
+
+
+def answer_issues(exp) -> list:
+    """A correct answer participants can't give: a constant, or a trial-list column (``$correct_key``) whose
+    values are not among the allowed keys / buttons / inputs / clickable things. Formulas are not guessed at."""
+    from . import expressions
+    from .model import Issue
+    loops = _loops_around(exp)
+    out = []
+    for rid, r in exp.routines.items():
+        for c in r.components:
+            corr = c.props.get("correct")
+            if corr is None or isinstance(corr, bool):
+                continue
+            allowed, what, prop = _allowed_answers(c)
+            if not allowed:
+                continue
+            if expressions.is_expr(corr):
+                col = str(corr)[1:].strip()
+                if not col.isidentifier():
+                    continue                   # a formula: its values can't be known before running
+                rows = _rows_of(exp, loops.get(rid, []), col)
+                bad = missing_answers([v for _, _, v in rows], allowed) if rows else []
+                if not bad:
+                    continue
+                parts = []
+                for b in bad[:5]:
+                    nums = [str(n) for _, n, v in rows if str(v) == b]
+                    parts.append(f"'{b}' (row{'s' if len(nums) > 1 else ''} {_and(nums[:6])}"
+                                 f"{' …' if len(nums) > 6 else ''})")
+                more = f" and {len(bad) - 5} more" if len(bad) > 5 else ""
+                lists = _and([f"'{x}'" for x in sorted({lp for lp, _, _ in rows})])
+                msg = (f"the correct answer{'s' if len(bad) > 1 else ''} {_and(parts)}{more} in column '{col}' of "
+                       f"trial list {lists} can't be given: the {what} are {', '.join(allowed)}, so those trials are "
+                       "always scored wrong")
+            else:
+                if c.type == "mouse" and c.props.get("swipe"):
+                    continue                   # a constant swipe direction: the mouse checks that itself
+                bad = missing_answers([corr], allowed)
+                if not bad:
+                    continue
+                msg = (f"the correct answer '{bad[0]}' can't be given: the {what} are {', '.join(allowed)}, so every "
+                       "answer is scored wrong")
+            fix = None
+            if prop:
+                hint = f"add {_and(bad[:5])}{' …' if len(bad) > 5 else ''} to the {what}, or correct the answer"
+                fix = {"label": f"Add {_and(bad)} to the {prop}" if len(bad) <= 3 else f"Add these {len(bad)} to the {prop}",
+                       "set": {"where": f"routines.{rid}.{c.id}", "prop": prop, "value": allowed + bad}}
+            else:
+                hint = (f"make the correct answer one of {', '.join(allowed)}, or add "
+                        f"{'them' if len(bad) > 1 else 'it'} to the {what}")
+            out.append(Issue("error", f"routines.{rid}.{c.id}.correct", msg, hint=hint, fix=fix))
     return out

@@ -55,9 +55,11 @@ data/<participant>_<session>_<experiment>_<date>/
 ```
 
 Test runs (`edge run --dry-run`, the builder's **▶ Test run**) write the same folders under
-`data/dry_runs/`, and **▶ Try it** under `data/dry_runs/try/`. They are left out of merged exports
-and of the participant-ID suggestion unless you ask for them (*include test runs* in the Data tab,
-`--include-dry-runs` on the command line).
+`data/dry_runs/`, and **▶ Try it** under `data/dry_runs/try/`. A test run's virtual participant is called
+`test-01`, `test-02` … (never a real participant's ID). Test runs are left out of merged exports and of the
+participant-ID suggestion unless you ask for them (**Export all sessions › Participants and N test runs** in the
+Data tab, `--include-dry-runs` on the command line). Merged files that include them are named
+`<experiment>_all_with_test_runs_<date>` and have a `dry_run` column: 1 = a test run or a try, 0 = a participant.
 
 Surveys add one column per answer (`about.age`, `about.phq9_3`), one 0/1 column per option of
 checkbox questions, rank and constant-sum columns per option, `<id>_other` texts, `pageN_time`, the
