@@ -572,10 +572,23 @@ those rows show **Set by your lab** with a lock and can't be changed in the buil
 
 ## Saving, history and sharing
 
-* **Save** (Ctrl/⌘+S, or click **Unsaved changes**) writes the file safely; a new experiment asks for a name and
-  gets its own folder. The previous version is always kept: **History…** (Experiment menu) lists the versions with
-  what made them ("Saved by you", "Assistant: add practice block") and restores any of them; `edge backups` does
-  the same in a terminal.
+* **Saving is automatic**: a moment after each change the app bar shows *Saving…*, then *Saved*. Turn it off in
+  ⋯ › Preferences › Saving; then **Save** (Ctrl/⌘+S, or click **Unsaved changes**) saves, and leaving asks *Save /
+  Don't save / Cancel*. Home marks an experiment that has unsaved changes. Undoing back to the saved version is not a
+  change. A new experiment asks for a name and gets its own folder.
+* **History…** (Experiment menu) lists the versions, newest first, with the time to the second, what made them
+  ("Saved by you", "Saved automatically", "Assistant: add practice block") and what changed ("Added screen
+  “feedback”", "Changed the trial list “trials”"). The current version is marked. While you edit, a version is kept
+  every two minutes and at every save. **Restore…** first shows what restoring takes back (also line by line); after
+  restoring, **Undo** (on the message, or Ctrl/⌘+Z) brings the previous version back, and History keeps it too
+  ("Kept when you restored another version"). `edge backups` does the same in a terminal.
+* **YAML view** (Expert): text you type stays when you switch views, until **Apply YAML** or **Discard my changes**;
+  leaving the experiment asks whether to apply it. A mistake is shown under the text with its line marked
+  (**Go to line**). Automatic saving never saves text that wasn't applied.
+* **Files that can't be read**: an experiment file with a YAML mistake is listed on Home and in **Open…** as
+  *Can't read this file (line 4: …)*. **Open the text to fix it** shows the text with the line marked; **Save and
+  open** writes it back (the old text stays in History) and opens the experiment once it can be read. **Import**
+  recognises EDGE `.yaml` files too, and reports such a mistake the same way.
 * If the file is changed elsewhere (another window, a text editor, Claude via MCP), the builder reloads it when you
   have no unsaved changes; otherwise a strip under the app bar asks which version to keep (the other one is backed
   up either way).

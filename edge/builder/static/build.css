@@ -52,8 +52,25 @@
 #view-list { overflow: auto; padding: 0; }
 #view-diagram { overflow: hidden; padding: 0; display: flex; flex-direction: column; }
 #view-source { display: flex; flex-direction: column; gap: var(--sp-4); padding: var(--sp-5) var(--sp-6); }
-#yaml { flex: 1; min-height: 120px; resize: none; padding: var(--sp-4) var(--sp-5); border-radius: var(--r-md); line-height: 1.5; }
-#view-source .source-actions { display: flex; justify-content: flex-end; }
+#yaml { flex: 1; min-height: 120px; resize: none; padding: var(--sp-4) var(--sp-5); border-radius: var(--r-md); line-height: 20px; font-size: 12px; }
+#view-source .source-actions { display: flex; justify-content: flex-end; align-items: center; gap: var(--sp-4); }
+#view-source .source-actions #yaml-state { margin-right: auto; }
+/* a text editor with line numbers (the YAML view, fixing a file that can't be read): the line with a mistake is marked */
+.code-edit { flex: 1; min-height: 120px; display: flex; border: 1px solid var(--border-control); border-radius: var(--r-md); background: var(--panel); overflow: hidden; }
+.code-edit:focus-within { border-color: var(--accent); }
+.code-edit textarea { flex: 1; min-width: 0; border: 0 !important; border-radius: 0 !important; box-shadow: none !important; outline: none;
+  resize: none; white-space: pre; overflow: auto; font-family: var(--font-mono); font-size: 12px; line-height: 20px; padding: var(--sp-4) var(--sp-5); }
+.code-gutter { flex: none; min-width: 3.2em; overflow: hidden; padding: var(--sp-4) 0; background: var(--surface-2, var(--canvas)); color: var(--text-3);
+  font-family: var(--font-mono); font-size: 12px; line-height: 20px; text-align: right; user-select: none; border-right: 1px solid var(--border-subtle); }
+.code-gutter > div { padding: 0 var(--sp-3) 0 var(--sp-4); height: 20px; }
+.code-gutter > div.err { background: var(--danger-subtle); color: var(--danger); font-weight: var(--fw-semibold); box-shadow: inset 3px 0 0 var(--danger); }
+.code-error { display: flex; align-items: flex-start; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); border-radius: var(--r-md);
+  background: var(--danger-subtle); color: var(--text-1); border: 1px solid var(--danger-border); }
+.code-error[hidden] { display: none; }
+.code-error > svg { color: var(--danger); flex: none; margin-top: 2px; }
+.code-error .msg { flex: 1; min-width: 0; }
+.code-error .btn { flex: none; }
+#view-source .code-edit { flex: 1; }
 .linkish { padding: 0; margin: 0; border: 0; background: none; color: var(--accent-text); font: inherit; font-weight: var(--fw-semibold); cursor: pointer;
   text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; }
 .linkish:hover { color: var(--accent-hover); }

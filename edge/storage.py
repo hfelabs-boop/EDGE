@@ -44,7 +44,12 @@ MAX_BACKUPS = 50
 
 
 class DocumentError(ValueError):
-    """The file can't be parsed or isn't an experiment."""
+    """The file can't be parsed or isn't an experiment. A syntax error carries ``line`` and ``column`` (1-based)."""
+
+    def __init__(self, message: str = "", line: int | None = None, column: int | None = None,
+                 problem: str | None = None):
+        super().__init__(message)
+        self.line, self.column, self.problem = line, column, problem
 
 
 class ConflictError(RuntimeError):
@@ -148,6 +153,79 @@ def dumps(doc: dict[str, Any], fmt: str = "yaml") -> str:
     return yaml.dump(doc, Dumper=_Dumper, sort_keys=False, allow_unicode=True, width=110)
 
 
+def _unclosed(lines: list[str]) -> tuple[str, int] | None:
+    """The last “[” or “{” that is never closed (outside quotes and comments): (bracket, 1-based line)."""
+    stack: list[tuple[str, int]] = []
+    for n, ln in enumerate(lines, 1):
+        quote = ""
+        for i, c in enumerate(ln):
+            if quote:
+                if c == quote:
+                    quote = ""
+            elif c in "'\"" and (i == 0 or ln[i - 1] in " [{,:"):
+                quote = c
+            elif c == "#" and (i == 0 or ln[i - 1] == " "):
+                break
+            elif c in "[{":
+                stack.append((c, n))
+            elif c in "]}" and stack:
+                stack.pop()
+    return stack[-1] if stack else None
+
+
+def yaml_problem(e: Exception, text: str) -> tuple[int | None, int | None, str]:
+    """(line, column, what is wrong in plain words) for a YAML syntax error; line and column are 1-based.
+
+    A problem found at the end of the text (a list or quote never closed) is put on the last line that has
+    text, never on a line past the end of the file, and names the line where the unclosed part starts."""
+    mark = getattr(e, "problem_mark", None)
+    ctx = getattr(e, "context_mark", None)
+    problem = str(getattr(e, "problem", None) or e)
+    context = str(getattr(e, "context", None) or "")
+    if mark is None:
+        return None, None, problem
+    lines = text.splitlines()
+    line, column = mark.line, mark.column
+    at_end = "<stream end>" in problem or "end of stream" in problem or line >= len(lines)
+    if at_end:          # the reader only noticed at the end of the file: point at the last line with text
+        line = len(lines) - 1
+        while line > 0 and not lines[line].strip():
+            line -= 1
+        line = max(line, 0)
+        column = len(lines[line]) if lines else 0
+    start = f" on line {ctx.line + 1}" if ctx is not None else ""
+    if "flow sequence" in context:
+        plain = (f"the list that starts with “[”{start} is never closed with “]”" if at_end
+                 else f"the list that starts with “[”{start} needs a comma between its items, or a closing “]”")
+    elif "flow mapping" in context:
+        plain = (f"the part that starts with “{{”{start} is never closed with “}}”" if at_end
+                 else f"the part that starts with “{{”{start} needs a comma between its entries, or a closing “}}”")
+    elif at_end and _unclosed(lines):
+        ch, ln = _unclosed(lines)  # type: ignore[misc]
+        plain = f"the “{ch}” on line {ln} is never closed with “{']' if ch == '[' else '}'}”"
+    elif "quoted scalar" in context:
+        plain = f"a quote (\" or ') opened{start} is never closed"
+    elif "mapping values are not allowed" in problem:
+        plain = ("there is a colon (:) where none can go. If the text itself contains “: ”, put it in quotes; "
+                 "otherwise check that this line and the one above are indented correctly")
+    elif "could not find expected ':'" in problem:
+        plain = "a line is missing the colon between its name and its value (name: value)"
+    elif "'\\t'" in problem:
+        plain = "a tab is used to indent; YAML only allows spaces"
+    elif "<block end>" in problem or "block collection" in context or "block mapping" in context:
+        plain = ("the indentation doesn't line up with the lines above (items at one level need the same "
+                 "number of spaces)")
+    elif "cannot start any token" in problem:
+        ch = re.search(r"character '(.+?)'", problem)
+        plain = f"“{ch.group(1) if ch else '?'}” can't start a value: put the value in quotes"
+    elif "undefined alias" in problem:
+        plain = problem.replace("found undefined alias", "there is no anchor called") + \
+            " (a *name needs a matching &name earlier)"
+    else:
+        plain = problem
+    return line + 1, column + 1, plain
+
+
 def loads(text: str, fmt: str = "yaml", source: str = "<string>") -> dict[str, Any]:
     try:
         data = json.loads(text) if fmt == "json" else unshare(_safe_load(text))
@@ -157,12 +235,12 @@ def loads(text: str, fmt: str = "yaml", source: str = "<string>") -> dict[str, A
         raise DocumentError(f"{source}: it is nested too deeply to read (lists or mappings inside each other "
                             "hundreds of times)") from None
     except json.JSONDecodeError as e:
-        raise DocumentError(f"{source}: invalid JSON at line {e.lineno}, column {e.colno}: {e.msg}") from None
+        raise DocumentError(f"{source}: invalid JSON at line {e.lineno}, column {e.colno}: {e.msg}",
+                            e.lineno, e.colno, e.msg) from None
     except yaml.YAMLError as e:
-        mark = getattr(e, "problem_mark", None)
-        where = f" at line {mark.line + 1}, column {mark.column + 1}" if mark else ""
-        problem = getattr(e, "problem", None) or str(e)
-        raise DocumentError(f"{source}: invalid YAML{where}: {problem}") from None
+        line, column, problem = yaml_problem(e, text)
+        where = f" at line {line}, column {column}" if line else ""
+        raise DocumentError(f"{source}: invalid YAML{where}: {problem}", line, column, problem) from None
     if data is None:
         data = {}
     if not isinstance(data, dict):
@@ -279,11 +357,16 @@ def backup_dir_for(path: Path) -> Path:
 
 
 def save_document(path: str | Path, doc: dict[str, Any], expected_fingerprint: str | None = None,
-                  backup: bool = True, label: str = "") -> str:
+                  backup: bool = True, label: str = "", auto: bool = False) -> str:
     """Save atomically, keeping a backup of the previous version. Returns the new fingerprint.
 
     ``expected_fingerprint``: the fingerprint from when the caller loaded the file; if the
     file has changed since, :class:`ConflictError` is raised. Pass ``None`` to skip the check.
+
+    Every save records what changed (``describe_changes``) for History (:func:`list_versions`).
+    ``auto``: an automatic save (the builder saves a moment after each edit). A run of automatic saves keeps
+    one version in History per ``AUTOSAVE_WINDOW`` seconds instead of one per edit, so History isn't flooded
+    and the versions kept are worth going back to; a save by hand always keeps the previous version.
     """
     p = Path(path)
     current = fingerprint(p)
@@ -303,9 +386,16 @@ def save_document(path: str | Path, doc: dict[str, Any], expected_fingerprint: s
     if backup and p.exists():
         if p.read_text(encoding="utf-8-sig") == text:
             return current  # no change: no new backup
-        _make_backup(p, label)
+        if not (auto and _autosave_run(p, current)):
+            _make_backup(p, label)
+    new_fp = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    try:        # what changed since the version before it in History (the newest backup)
+        summary = describe_changes(_newest_backup_doc(p), doc) if backup else None
+    except Exception:
+        summary = None
     atomic_write(p, text)
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+    _record_version(p, new_fp, label, summary, auto)
+    return new_fp
 
 
 def _make_backup(p: Path, label: str = "") -> Path:
@@ -450,6 +540,236 @@ def carry_comments(old_text: str, new_text: str) -> str:
     return text
 
 
+# ---------------------------------------------------------------------- History: what each version changed
+VERSIONS_INDEX = "versions.jsonl"     # next to the backups: one line per saved version (by content hash)
+AUTOSAVE_WINDOW = 120.0               # seconds: automatic saves within this keep one version in History
+
+
+def _index_path(p: Path) -> Path:
+    return backup_dir_for(p) / VERSIONS_INDEX
+
+
+def _version_records(p: Path) -> list[dict[str, Any]]:
+    f = _index_path(p)
+    out = []
+    try:
+        lines = f.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return out
+    for ln in lines:
+        try:
+            r = json.loads(ln)
+        except ValueError:
+            continue
+        if isinstance(r, dict) and isinstance(r.get("sha"), str):
+            out.append(r)
+    return out
+
+
+def _record_version(p: Path, sha: str, label: str = "", summary: list[str] | None = None, auto: bool = False,
+                    **extra: Any) -> None:
+    """Remember who made the version with this content and what it changed (History shows it)."""
+    import time
+    rec: dict[str, Any] = {"sha": sha, "time": time.time(), "label": label or "", "auto": bool(auto), **extra}
+    if summary is not None:
+        rec["summary"] = list(summary)
+    f = _index_path(p)
+    try:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        with open(f, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        if f.stat().st_size > 400_000:       # keep the records of the versions that still exist
+            keep = {sha} | {_sha_of(Path(b["path"])) for b in list_backups(p)}
+            recs = [r for r in _version_records(p) if r["sha"] in keep]
+            atomic_write(f, "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in recs))
+    except OSError:
+        pass         # History then works out the summary from the files themselves
+
+
+def _sha_of(f: Path) -> str:
+    try:
+        return hashlib.sha256(f.read_bytes()).hexdigest()
+    except OSError:
+        return ""
+
+
+def _record_for(records: list[dict[str, Any]], sha: str, mtime: float) -> dict[str, Any] | None:
+    """The record of the version with this content written at ``mtime`` (the same content can come back,
+    e.g. by restoring it: each time it was written has its own record)."""
+    same = [r for r in records if r["sha"] == sha]
+    return min(reversed(same), key=lambda r: abs(float(r.get("time") or 0) - mtime)) if same else None
+
+
+def _autosave_run(p: Path, current_fp: str) -> bool:
+    """True when the file on disk is itself an automatic save and the newest backup (the version before this
+    run of automatic saves) is younger than AUTOSAVE_WINDOW: the next automatic save then replaces it."""
+    backups = list_backups(p)
+    if not backups:
+        return False
+    rec = _record_for(_version_records(p), current_fp, p.stat().st_mtime)
+    if not rec or not rec.get("auto"):
+        return False
+    try:
+        made = datetime.strptime(backups[0]["id"].split("_")[0].rsplit(".", 1)[0], "%Y%m%d-%H%M%S-%f")
+    except ValueError:
+        return False
+    return 0 <= (datetime.now() - made).total_seconds() < AUTOSAVE_WINDOW
+
+
+def _read_doc(f: Path, fmt: str) -> dict[str, Any] | None:
+    try:
+        return loads(f.read_bytes().decode("utf-8-sig"), fmt, str(f))
+    except (OSError, UnicodeDecodeError, DocumentError):
+        return None
+
+
+def _newest_backup_doc(p: Path) -> dict[str, Any] | None:
+    backups = list_backups(p)
+    return _read_doc(Path(backups[0]["path"]), fmt_of(p)) if backups else None
+
+
+def _q(name: Any) -> str:
+    return f"“{name}”"
+
+
+def describe_changes(old: dict[str, Any] | None, new: dict[str, Any] | None, limit: int = 12) -> list[str]:
+    """What changed from ``old`` to ``new``, in plain words: ["Added screen “feedback”", "Changed “stim” on
+    screen “trial”", "Changed the trial list “trials”", ...]. ``old`` None: ["Created"]. At most ``limit``
+    lines (the last one says how many more)."""
+    if not isinstance(new, dict):
+        return []
+    if not isinstance(old, dict):
+        return ["Created"]
+    out: list[str] = []
+    same = lambda a, b: json.dumps(a, sort_keys=True, default=str) == json.dumps(b, sort_keys=True, default=str)  # noqa: E731
+    if old.get("name") != new.get("name") and new.get("name"):
+        out.append(f"Renamed the experiment to {_q(new.get('name'))}")
+    ra = old.get("routines") if isinstance(old.get("routines"), dict) else {}
+    rb = new.get("routines") if isinstance(new.get("routines"), dict) else {}
+    added = [k for k in rb if k not in ra]
+    gone = [k for k in ra if k not in rb]
+    touched = set(added) | set(gone)      # screens added, removed or renamed: their place in the order is no news
+    if len(added) == 1 and len(gone) == 1 and same(ra[gone[0]], rb[added[0]]):
+        out.append(f"Renamed screen {_q(gone[0])} to {_q(added[0])}")
+        added, gone = [], []
+    out += [f"Added screen {_q(k)}" for k in added] + [f"Removed screen {_q(k)}" for k in gone]
+    for rid in rb:
+        if rid not in ra or same(ra[rid], rb[rid]):
+            continue
+        a = ra[rid] if isinstance(ra[rid], dict) else {}
+        b = rb[rid] if isinstance(rb[rid], dict) else {}
+        ca = [c for c in a.get("components") or [] if isinstance(c, dict)]
+        cb = [c for c in b.get("components") or [] if isinstance(c, dict)]
+        ida, idb = {c.get("id"): c for c in ca}, {c.get("id"): c for c in cb}
+        plus = [i for i in idb if i not in ida]
+        minus = [i for i in ida if i not in idb]
+        out += [f"Added {_q(i)} to screen {_q(rid)}" for i in plus]
+        out += [f"Removed {_q(i)} from screen {_q(rid)}" for i in minus]
+        out += [f"Changed {_q(i)} on screen {_q(rid)}" for i in idb if i in ida and not same(ida[i], idb[i])]
+        if [i for i in ida if i in idb] != [i for i in idb if i in ida]:
+            out.append(f"Reordered the items on screen {_q(rid)}")
+        if not same({k: v for k, v in a.items() if k != "components"}, {k: v for k, v in b.items() if k != "components"}):
+            out.append(f"Changed the timing or settings of screen {_q(rid)}")
+
+    def loops(flow: Any, acc: dict[str, Any]) -> dict[str, Any]:
+        for n in flow if isinstance(flow, list) else []:
+            if isinstance(n, dict):
+                if "loop" in n:
+                    acc.setdefault(str(n.get("loop")), n)
+                for k in ("children", "then", "else", "body"):
+                    loops(n.get(k), acc)
+                for st in (n.get("states") or {}).values() if isinstance(n.get("states"), dict) else []:
+                    if isinstance(st, dict):
+                        loops(st.get("children") or st.get("flow"), acc)
+        return acc
+    la, lb = loops(old.get("flow"), {}), loops(new.get("flow"), {})
+    out += [f"Added the trial list {_q(k)}" for k in lb if k not in la]
+    out += [f"Removed the trial list {_q(k)}" for k in la if k not in lb]
+    changed_lists = [k for k in lb if k in la and not same({x: y for x, y in la[k].items() if x != "children"},
+                                                            {x: y for x, y in lb[k].items() if x != "children"})]
+    out += [f"Changed the trial list {_q(k)}" for k in changed_lists]
+
+    def order(flow: Any) -> Any:      # the flow without the trial lists' rows and settings: what runs when
+        if isinstance(flow, list):
+            return [order(n) for n in flow if not (isinstance(n, str) and n in touched)
+                    and not (isinstance(n, dict) and n.get("routine") in touched)]
+        if isinstance(flow, dict):
+            return {k: order(v) for k, v in flow.items() if k in ("loop", "routine", "children", "then", "else",
+                                                                 "if", "body", "states", "flow", "branch")}
+        return flow
+    if not same(order(old.get("flow")), order(new.get("flow"))):
+        out.append("Changed the order of the experiment")
+    da = [d for d in old.get("devices") or [] if isinstance(d, dict)]
+    db = [d for d in new.get("devices") or [] if isinstance(d, dict)]
+    dname = lambda d: d.get("name") or d.get("id") or d.get("type") or "device"  # noqa: E731
+    na, nb = [dname(d) for d in da], [dname(d) for d in db]
+    out += [f"Added the device {_q(n)}" for n in nb if n not in na]
+    out += [f"Removed the device {_q(n)}" for n in na if n not in nb]
+    out += [f"Changed the device {_q(dname(d))}" for d in db
+            if dname(d) in na and not same(d, da[na.index(dname(d))])]
+    words = {"settings": "the experiment settings", "variables": "the variables", "measures": "the measures",
+             "description": "the description", "workflow": "the workflow", "participant": "the participant form"}
+    for k in sorted(set(old) | set(new)):
+        if k in ("name", "routines", "flow", "devices", "edge_format") or same(old.get(k), new.get(k)) \
+                or (not old.get(k) and not new.get(k)):        # missing and empty ({} or []) are the same
+            continue
+        out.append(f"Changed {words.get(k, _q(k))}")
+    if len(out) > limit:
+        out = out[:limit - 1] + [f"… and {len(out) - limit + 1} more changes"]
+    return out
+
+
+def list_versions(path: str | Path) -> list[dict[str, Any]]:
+    """History, newest first: the current version, then each backup. Every entry says when that version was
+    written (with seconds), who made it (``label``: "builder", "autosave", "wizard", a change made by Claude …)
+    and what it changed from the version before it (``summary``). Entries: {"id" (None for the current
+    version), "current", "time", "label", "summary", "auto", "kept_on_restore"}."""
+    p = Path(path)
+    fmt = fmt_of(p)
+    backups = list_backups(p)
+    files: list[tuple[str | None, Path, str]] = ([(None, p, "")] if p.is_file() else []) +         [(b["id"], Path(b["path"]), b["label"]) for b in backups]
+    records = _version_records(p)
+    out = []
+    for i, (vid, f, blabel) in enumerate(files):
+        sha = _sha_of(f)
+        try:
+            mtime = f.stat().st_mtime
+        except OSError:
+            continue
+        rec = _record_for(records, sha, mtime)
+        older = files[i + 1] if i + 1 < len(files) else None
+        if rec is not None:
+            label = rec.get("label") or ""
+        elif older is not None:     # the backup made by the save that wrote this version carries its label
+            label = "restored" if "before restore" in older[2] else older[2]
+        else:
+            label = ""
+        summary = rec.get("summary") if rec is not None and isinstance(rec.get("summary"), list) else None
+        if summary is None:
+            summary = describe_changes(_read_doc(older[1], fmt), _read_doc(f, fmt)) if older is not None else []
+        out.append({"id": vid, "current": vid is None, "time": datetime.fromtimestamp(mtime).isoformat(timespec="seconds"),
+                    "label": label, "summary": summary, "auto": bool(rec and rec.get("auto")),
+                    "restored_from": (rec or {}).get("restored_from"),
+                    "kept_on_restore": "before restore" in blabel})
+    return out
+
+
+def version_changes(path: str | Path, backup_id: str) -> dict[str, Any]:
+    """What changed between a saved version and the current one (before restoring it): the plain-words list
+    (``changes``, from the version to now) and the line-by-line difference of the two files (``diff``)."""
+    import difflib
+    p = Path(path)
+    chosen = next((b for b in list_backups(p) if b["id"] == backup_id), None)
+    if chosen is None:
+        raise DocumentError(f"version '{backup_id}' not found")
+    f = Path(chosen["path"])
+    old_text = f.read_bytes().decode("utf-8-sig", "replace")
+    new_text = p.read_bytes().decode("utf-8-sig", "replace") if p.exists() else ""
+    diff = list(difflib.unified_diff(old_text.splitlines(), new_text.splitlines(), "this version", "now", lineterm="", n=2))
+    return {"changes": describe_changes(_read_doc(f, fmt_of(p)), _read_doc(p, fmt_of(p)), limit=30),
+            "diff": "\n".join(diff[:600]) + ("\n…" if len(diff) > 600 else ""), "same": not diff}
+
+
 def list_backups(path: str | Path) -> list[dict[str, Any]]:
     p = Path(path)
     out = []
@@ -477,13 +797,33 @@ def restore_backup(path: str | Path, backup_id: str | None = None) -> str:
         chosen = next((b for b in backups if "before restore" not in b["label"]), None)
     if chosen is None:
         raise DocumentError(f"backup '{backup_id}' not found" if backup_id else f"nothing to undo for {p}")
-    content = Path(chosen["path"]).read_bytes()
-    if p.exists():
-        _make_backup(p, "before-restore")
+    return restore_version(p, chosen["id"], pop=not backup_id)["restored"]
+
+
+def restore_version(path: str | Path, backup_id: str, pop: bool = False) -> dict[str, Any]:
+    """Restore the saved version ``backup_id``. The current version is backed up first (labelled "before
+    restore"), so restoring can itself be undone by restoring that one. ``pop``: remove the restored backup
+    (``edge backups --restore`` and the MCP undo walk back in time that way).
+    → {"restored": id, "before": id of the backup of the version that was replaced (or None), "fingerprint"}"""
+    p = Path(path)
+    chosen = next((b for b in list_backups(p) if b["id"] == backup_id), None)
+    if chosen is None:
+        raise DocumentError(f"backup '{backup_id}' not found")
+    src = Path(chosen["path"])
+    content = src.read_bytes()
+    old_doc = _read_doc(p, fmt_of(p)) if p.exists() else None
+    before = _make_backup(p, "before-restore").name if p.exists() else None
     atomic_write(p, content)
-    if not backup_id:
-        Path(chosen["path"]).unlink()  # popping the newest backup makes repeated undo walk back in time
-    return chosen["id"]
+    sha = hashlib.sha256(content).hexdigest()
+    try:
+        summary = describe_changes(old_doc, loads(content.decode("utf-8-sig"), fmt_of(p), str(p)))
+    except (DocumentError, UnicodeDecodeError):
+        summary = None
+    _record_version(p, sha, "restored", summary, restored_from=datetime.fromtimestamp(src.stat().st_mtime)
+                    .isoformat(timespec="seconds"))
+    if pop:
+        src.unlink()  # popping the newest backup makes repeated undo walk back in time
+    return {"restored": chosen["id"], "before": before, "fingerprint": sha}
 
 
 # ---------------------------------------------------------------------- bundles

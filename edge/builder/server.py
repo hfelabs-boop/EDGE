@@ -46,6 +46,15 @@ def looks_like_experiment(d: Any) -> bool:
         and (flow is None or isinstance(flow, list))
 
 
+_EDGE_KEYS = re.compile(r"(?m)^(?:routines|flow|edge_format)\s*:|^\s*\"(?:routines|flow|edge_format)\"\s*:")
+
+
+def looks_like_edge_text(text: str) -> bool:
+    """The text of an EDGE experiment, even one with a mistake that stops it from being read: it has the
+    top-level ``routines:``, ``flow:`` or ``edge_format:`` of one."""
+    return bool(_EDGE_KEYS.search(text or ""))
+
+
 IMPORT_ORDER = {"psychopy": 0, "eprime": 1, "opensesame": 2, "inquisit": 3, "presentation": 4, "psychtoolbox": 5,
                 "gorilla": 6, "psytoolkit": 7, "jspsych": 8}
 _ASSET_REF = re.compile(r"""["'(]\s*((?:\./)?[\w\- .]+(?:/[\w\- .]+)+\.(?:png|jpe?g|gif|bmp|svg|webp|tiff?|wav|mp3|ogg|flac|"""
@@ -261,7 +270,10 @@ class BuilderApp:
         return p
 
     # --------------------------------------------------------------- API
-    def list_files(self, status: bool = False) -> list[dict[str, Any]]:
+    def list_files(self, status: bool = False, unreadable: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+        """The experiments in the builder's folder. ``unreadable``: a list that receives the EDGE files that can't
+        be read (a YAML mistake): {"path", "name", "error", "line", "column", "problem"}, so Home can offer to fix
+        them instead of leaving them out without a word."""
         out = []
         for p in sorted(self.root.rglob("*")):
             parts = p.relative_to(self.root).parts
@@ -271,7 +283,15 @@ class BuilderApp:
                     and not (p.parent / "session.json").exists() \
                     and not any(part.startswith(".") for part in parts):
                 try:
-                    d = storage.loads(p.read_text(encoding="utf-8"), storage.fmt_of(p), str(p))
+                    text = p.read_text(encoding="utf-8-sig")
+                    d = storage.loads(text, storage.fmt_of(p), str(p))
+                except storage.DocumentError as e:
+                    if unreadable is not None and looks_like_edge_text(text):
+                        rel = str(p.relative_to(self.root))
+                        unreadable.append({"path": rel, "name": p.stem, "line": e.line, "column": e.column,
+                                           "problem": e.problem or str(e).replace(str(p), rel),
+                                           "error": str(e).replace(str(p), rel)})
+                    continue
                 except Exception:
                     continue
                 if not looks_like_experiment(d):
@@ -345,8 +365,48 @@ class BuilderApp:
             raise storage.DocumentError(f"{rel} isn't an EDGE experiment (its routines or flow have another shape)")
         return {"experiment": loaded.doc, "fingerprint": loaded.fingerprint, "migrations": loaded.migrations}
 
+    SOURCE_TEXT_LIMIT = 5 * 1024 * 1024
+
+    def _source_file(self, rel: str) -> Path:
+        p = self.safe_path(rel)
+        if p.suffix.lower() not in (".yaml", ".yml", ".json") or not p.is_file():
+            raise BadRequest("only an experiment file (.yaml, .yml or .json) can be opened as text here")
+        if any(part.startswith(".") for part in p.relative_to(self.root).parts):
+            raise PermissionError("that file can't be opened here")
+        if p.stat().st_size > self.SOURCE_TEXT_LIMIT:
+            raise BadRequest("this file is too large to open as text here: open it in a text editor")
+        return p
+
+    def source_text(self, rel: str) -> dict[str, Any]:
+        """The text of an experiment file, and why it can't be read (to fix it in the builder's text editor)."""
+        p = self._source_file(rel)
+        text = p.read_bytes().decode("utf-8-sig", "replace")
+        out: dict[str, Any] = {"path": rel, "text": text, "ok": True}
+        try:
+            storage.loads(text, storage.fmt_of(p), rel)
+        except storage.DocumentError as e:
+            out.update(ok=False, mistake=str(e), line=e.line, column=e.column, problem=e.problem)
+        return out
+
+    def save_source_text(self, rel: str, text: str) -> dict[str, Any]:
+        """Write the fixed text back (the previous text is kept in History) and say whether it can be read now."""
+        p = self._source_file(rel)
+        if len(text.encode("utf-8")) > self.SOURCE_TEXT_LIMIT:
+            raise BadRequest("the text is too large")
+        old = p.read_bytes()
+        if old.decode("utf-8-sig", "replace") != text:
+            storage._make_backup(p, "before fixing the text")
+            storage.atomic_write(p, text)
+        out: dict[str, Any] = {"path": rel, "ok": True, "fingerprint": storage.fingerprint(p)}
+        try:
+            storage.loads(text, storage.fmt_of(p), rel)
+        except storage.DocumentError as e:
+            out.update(ok=False, mistake=str(e), line=e.line, column=e.column, problem=e.problem)
+        return out
+
     def save(self, rel: str, data: dict[str, Any], expected: str | None, force: bool,
-             label: str | None = None, new: bool = False, copy_from: str | None = None) -> dict[str, Any]:
+             label: str | None = None, new: bool = False, copy_from: str | None = None,
+             auto: bool = False) -> dict[str, Any]:
         p = self.safe_path(rel)
         if new and not force and p.exists():     # "Save as" a name that is taken: never replace the other file silently
             raise AlreadyExists(f"{rel} already exists: choose another name")
@@ -355,7 +415,7 @@ class BuilderApp:
         if copy_from:           # Save a copy: the files it uses go with it, before the copy is validated in its folder
             copied = self.copy_files(data, self.safe_path(copy_from).parent, p.parent)
         fp = storage.save_document(p, data, expected_fingerprint=None if force or not expected else expected,
-                                   label=label)
+                                   label=label, auto=auto)
         return {"saved": str(p.relative_to(self.root)), "fingerprint": fp, **(copied if copy_from else {})}
 
     def copy_files(self, data: dict[str, Any], src: Path, dst: Path) -> dict[str, list[str]]:
@@ -397,6 +457,9 @@ class BuilderApp:
         dest = self.safe_path(out) if out else None
         if src.is_file() and src.suffix.lower() == ".edgez":
             return self.open_bundle(src)
+        edge_file = self.edge_file_in(src, main)
+        if edge_file is not None:
+            return self.adopt_edge_file(src, edge_file, dest)
         if src.is_dir():
             bundles = sorted(src.rglob("*.edgez"))
             if bundles:
@@ -430,6 +493,65 @@ class BuilderApp:
         return {"path": str(path.relative_to(self.root)), "platform": res.platform, "source": Path(str(res.source)).name, "notes": res.notes, "stats": res.stats, "report": res.report_markdown(),
                 "report_path": str((out_dir / "IMPORT_REPORT.md").relative_to(self.root))
                 if (out_dir / "IMPORT_REPORT.md").is_file() else None}
+
+    @staticmethod
+    def edge_file_in(src: Path, main: str | None = None) -> Path | None:
+        """An EDGE experiment file (.yaml/.yml/.json with the routines:/flow: of one, readable or not) among the
+        files to import: the one the researcher chose first, else the shallowest."""
+        def is_edge(f: Path) -> bool:
+            if f.suffix.lower() not in (".yaml", ".yml", ".json") or not f.is_file() or f.stat().st_size > 5 * 1024 * 1024:
+                return False
+            try:
+                return looks_like_edge_text(f.read_text(encoding="utf-8-sig"))
+            except (OSError, UnicodeDecodeError):
+                return False
+        if src.is_file():
+            return src if is_edge(src) else None
+        if not src.is_dir():
+            return None
+        if main:
+            from ..importers.base import inside
+            chosen = inside(src, main)
+            if chosen is not None and is_edge(chosen):
+                return chosen
+            if chosen is not None and chosen.is_file():
+                from ..importers import _recognize
+                try:
+                    if _recognize(chosen):
+                        return None     # they chose another platform's experiment: that one is imported
+                except Exception:
+                    pass
+        found = [f for f in src.rglob("*") if not any(x.startswith(".") for x in f.relative_to(src).parts)
+                 and "data" not in f.relative_to(src).parts[:-1] and is_edge(f)]
+        return min(found, key=lambda f: (len(f.relative_to(src).parts), str(f))) if found else None
+
+    def adopt_edge_file(self, src: Path, file: Path, dest: Path | None) -> dict[str, Any]:
+        """Importing an EDGE experiment: nothing to convert. The uploaded folder becomes the experiment's folder
+        (next to the others), and the file opens; when it can't be read, the YAML mistake is reported with its
+        line, and the builder offers to fix the text (``unreadable``)."""
+        import shutil
+        target = file
+        if src.is_dir() and dest is not None and src.resolve() != self.root:
+            stem = re.sub(r"[^\w-]+", "_", file.stem).strip("_") or "experiment"
+            folder, n = self.root / stem, 2
+            while folder.exists():
+                folder, n = self.root / f"{stem}_{n}", n + 1
+            rel = file.relative_to(src)
+            shutil.move(str(src), str(folder))
+            target = folder / rel
+            try:
+                if dest.is_dir() and not any(dest.iterdir()):
+                    dest.rmdir()
+            except OSError:
+                pass
+        out: dict[str, Any] = {"path": str(target.relative_to(self.root)), "platform": "EDGE", "edge": True,
+                               "notes": [], "stats": {}, "report": ""}
+        try:
+            storage.load_document(target)
+        except storage.DocumentError as e:
+            out.update(unreadable=True, mistake=str(e).replace(str(target), out["path"]), line=e.line, column=e.column,
+                       problem=e.problem)
+        return out
 
     def open_bundle(self, bundle: Path) -> dict[str, Any]:
         """Unpack a .edgez bundle (made with Share as one file) into a new folder next to the others."""
@@ -868,6 +990,7 @@ POST_FIELDS: dict[str, dict[str, tuple[type | tuple[type, ...], bool]]] = {
                    "monitor": (str, False), "save": (bool, False)},
     "/api/to_yaml": {},
     "/api/from_yaml": {"yaml": (str, True)},
+    "/api/source_text": {"text": (str, True)},
     # the experiment assistant (edge/assistant/api.py)
     "/api/assistant/config": {},
     "/api/assistant/consent": {"provider": (str, True)},
@@ -885,6 +1008,7 @@ POST_FIELDS: dict[str, dict[str, tuple[type | tuple[type, ...], bool]]] = {
     "/api/hardware/identify": {"id": (str, True)},
 }
 QUERY_FIELDS = {"/api/experiment": ["path"], "/api/analysis_info": ["path"], "/api/restore": ["path"], "/api/upload": ["path"],
+                "/api/source_text": ["path"], "/api/version_changes": ["path", "id"],
                 "/api/assistant/attach": ["exp", "name"], "/api/assistant/preview": ["exp", "file"],
                 "/api/assistant/job": ["id"], "/api/assistant/conversation": ["id"],
                 "/api/assistant/models": ["provider"], "/api/assistant/code": ["exp"], "/api/play/video": ["device"]}
@@ -1047,8 +1171,10 @@ def make_handler(app: BuilderApp):
                     return self._json(schema())
                 if u.path == "/api/files":
                     from .. import __version__, __build_date__
+                    unreadable: list[dict[str, Any]] = []
+                    files = app.list_files(q.get("status") == "1", unreadable)
                     return self._json({"root": str(app.root), "version": __version__, "built": __build_date__, "page_base": f"{PAGE_PREFIX}{app.page_key}/",
-                                       "files": app.list_files(q.get("status") == "1")})
+                                       "files": files, "unreadable": unreadable})
                 if u.path == "/api/runs":
                     return self._json({"runs": app.list_runs()})
                 if u.path == "/api/features":     # ⋯ › Preferences › Features (edge/features.py)
@@ -1099,8 +1225,14 @@ def make_handler(app: BuilderApp):
                 if u.path == "/api/fingerprint":
                     return self._json({"fingerprint": storage.fingerprint(app.safe_path(q["path"]))})
                 if u.path == "/api/backups":
+                    p = app.safe_path(q["path"])
                     return self._json({"backups": [{k: v for k, v in b.items() if k != "path"}
-                                                   for b in storage.list_backups(app.safe_path(q["path"]))]})
+                                                   for b in storage.list_backups(p)],
+                                       "versions": storage.list_versions(p)})
+                if u.path == "/api/version_changes":       # History: what restoring a version would change
+                    return self._json(storage.version_changes(app.safe_path(q["path"]), q["id"]))
+                if u.path == "/api/source_text":           # the text of a file that can't be read, to fix it
+                    return self._json(app.source_text(q["path"]))
                 if u.path == "/api/bundle":
                     import tempfile
                     with tempfile.TemporaryDirectory() as td:
@@ -1296,12 +1428,16 @@ def make_handler(app: BuilderApp):
                     try:
                         return self._json(app.save(q["path"], body, q.get("fingerprint"), q.get("force") == "1",
                                                    q.get("label"), new=q.get("new") == "1",
-                                                   copy_from=q.get("copy_from") or None))
+                                                   copy_from=q.get("copy_from") or None, auto=q.get("auto") == "1"))
                     except storage.ConflictError as e:
                         return self._json({"error": str(e), "conflict": True}, 409)
                 if u.path == "/api/restore":
-                    rid = storage.restore_backup(app.safe_path(q["path"]), q.get("id") or None)
-                    return self._json({"restored": rid})
+                    p = app.safe_path(q["path"])
+                    if q.get("id"):     # → also the backup of the version it replaced (Undo puts that one back)
+                        return self._json(storage.restore_version(p, q["id"]))
+                    return self._json({"restored": storage.restore_backup(p, None)})
+                if u.path == "/api/source_text":
+                    return self._json(app.save_source_text(q["path"], body["text"]))
                 if u.path == "/api/analyze":
                     return self._json(app.analysis(body["path"], body["kind"], body.get("options") or {}))
                 if u.path == "/api/export":
@@ -1401,7 +1537,8 @@ def make_handler(app: BuilderApp):
                     try:
                         return self._json({"experiment": storage.loads(body["yaml"], "yaml", "YAML")})
                     except storage.DocumentError as e:
-                        return self._json({"error": str(e)}, 400)
+                        return self._json({"error": str(e), "line": e.line, "column": e.column,
+                                           "problem": e.problem}, 400)
                 return self._json({"error": "not found"}, 404)
             except Exception as e:
                 return self._client_error(e)

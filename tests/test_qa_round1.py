@@ -151,9 +151,9 @@ def test_drawing_a_trial_list_never_changes_the_document():
 
 # ---------------------------------------------------------------- save, Try it, Data
 def test_save_commits_the_field_being_typed_and_tracks_late_edits():
-    save = function_body(js("app.js"), "save")
-    assert "await flushPendingEdits()" in save.split("\n")[1]
-    assert "rev0 = S.rev" in save and "setDirty(later)" in save and 'clearAlert("draft")' in save
+    save = function_body(js("app.js"), "saveNow")       # save() queues it (one save at a time)
+    assert "if (!auto) await flushPendingEdits()" in save.split("\n")[2]      # an automatic save never blurs a field
+    assert "rev0 = S.rev" in save and "setDirty(later && changedSinceSave())" in save and 'clearAlert("draft")' in save
     assert "a.blur()" in function_body(js("app.js"), "flushPendingEdits")
 
 
